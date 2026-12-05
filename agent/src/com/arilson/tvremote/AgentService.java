@@ -192,6 +192,7 @@ public class AgentService extends Service {
         main.postDelayed(new Runnable() { public void run() { AdbShell.get(AgentService.this).ensure(); } }, 25000);
         main.postDelayed(new Runnable() { public void run() { AdbShell.get(AgentService.this).ensure(); } }, 90000);
         main.postDelayed(accWatch, 6000);
+        try { Dns.startGuard(this); } catch (Throwable ignored) {}
         try { Launcher.fixComponents(this); } catch (Throwable ignored) {}
         // depois de ligar a TV: se o launcher TechSolutions estiver ligado, garante que continua sendo a tela inicial
         main.postDelayed(new Runnable() { public void run() { try { Launcher.guard(AgentService.this, "TV ligou", true); } catch (Throwable ignored) {} } }, 12000);
@@ -326,6 +327,7 @@ public class AgentService extends Service {
                     .put("agentVersion", BuildInfo.VERSION).put("build", BuildInfo.CODE);
             Launcher.putInfo(this, info);
             Protect.putInfo(this, info);
+            Dns.putInfo(this, info);
             sendJson(new JSONObject().put("type", "info").put("info", info));
         } catch (Exception ignored) {}
     }
@@ -365,6 +367,14 @@ public class AgentService extends Service {
                 status("ok", on ? "Proteção contra desinstalação ligada nesta TV (" + (Protect.chosen(this).size() + 1) + " apps)."
                                 : "Proteção contra desinstalação desligada nesta TV.");
                 sendInfo();
+                return;
+            }
+            case "dns": {
+                status("info", "Trocando o DNS da TV e testando…");
+                Dns.apply(this, m.optString("mode", "auto"), m.optString("host", ""), new Dns.Done() { public void done(boolean ok, String msg) {
+                    status(ok ? "ok" : "error", ok ? msg : "DNS: " + msg);
+                    main.post(new Runnable() { public void run() { sendInfo(); } });
+                }});
                 return;
             }
             case "apps": sendApps(); return;

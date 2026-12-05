@@ -527,6 +527,31 @@
             <pre id="diagout"></pre>
           </div>
           <div class="sec">
+            <h3>🌐 DNS da TV</h3>
+            <div class="hint" id="dnsstate" style="margin-bottom:8px">—</div>
+            <div class="row" style="flex-wrap:wrap;gap:6px">
+              <select id="dnssel" class="grow" onchange="this.dataset.touched='1';$('dnshost').style.display=this.value==='custom'?'':'none'">
+                <option value="auto">Automático (padrão do Android)</option>
+                <option value="off">Desligado (usa o DNS do roteador)</option>
+                <option value="one.one.one.one">Cloudflare 1.1.1.1</option>
+                <option value="family.cloudflare-dns.com">Cloudflare Família (bloqueia adulto)</option>
+                <option value="dns.google">Google 8.8.8.8</option>
+                <option value="dns.opendns.com">OpenDNS</option>
+                <option value="familyshield.opendns.com">OpenDNS FamilyShield (bloqueia adulto)</option>
+                <option value="dns.adguard-dns.com">AdGuard (bloqueia anúncios)</option>
+                <option value="family.adguard-dns.com">AdGuard Família</option>
+                <option value="dns.quad9.net">Quad9</option>
+                <option value="custom">Outro (digitar o nome)…</option>
+              </select>
+              <input id="dnshost" class="grow" style="display:none" placeholder="nome do servidor, ex.: dns.google">
+            </div>
+            <div class="row" style="flex-wrap:wrap;margin-top:6px">
+              <button class="pri" onclick="dnsSet()">Aplicar nesta TV</button>
+              <button onclick="dnsAll()" title="Manda o mesmo DNS para todas as TVs online (Android 9+ com Modo avançado ou liberação pelo PC)">Aplicar em todas as TVs online</button>
+            </div>
+            <div class="hint" style="margin-top:6px">Usa o “DNS privado” do Android (9 ou mais novo), com o Modo avançado ou a liberação pelo PC. <b>Segurança:</b> a TV testa o DNS na hora e, se ele ou a internet pararem depois, tira o DNS sozinha e volta para o automático (e recoloca quando a internet voltar).</div>
+          </div>
+          <div class="sec">
             <h3>💬 Mensagem na tela da TV</h3>
             <div class="row"><input id="toast" class="grow" placeholder="Texto para aparecer na TV" onkeydown="if(event.key==='Enter'){event.preventDefault();sendToast()}"><button onclick="sendToast()">Mostrar</button></div>
           </div>
@@ -955,6 +980,54 @@ function appsOnlyAll() {
   ok.forEach((x, i) => setTimeout(() => ws.send(JSON.stringify({ type: 'cmd', id: x.id, cmd: { type: 'appsOnly', on: true } })), i * 400));
   toast(`Mandei ligar em ${ok.length} TV${ok.length > 1 ? 's' : ''}. O resultado aparece no Log.`, 'ok');
 }
+// ---------- DNS ----------
+const DNS_NAMES = { 'one.one.one.one': 'Cloudflare', '1dot1dot1dot1.cloudflare-dns.com': 'Cloudflare', 'family.cloudflare-dns.com': 'Cloudflare Família', 'dns.google': 'Google', 'dns.opendns.com': 'OpenDNS', 'familyshield.opendns.com': 'OpenDNS FamilyShield', 'dns.adguard-dns.com': 'AdGuard', 'family.adguard-dns.com': 'AdGuard Família', 'dns.quad9.net': 'Quad9' };
+function dnsLabel(d) {
+  if (d.dnsMode === 'hostname') return (DNS_NAMES[d.dnsHost] ? DNS_NAMES[d.dnsHost] + ' · ' : '') + d.dnsHost;
+  return d.dnsMode === 'off' ? 'Desligado (DNS do roteador)' : 'Automático (padrão do Android)';
+}
+function renderDns(d) {
+  const el = $('dnsstate'); if (!el) return;
+  if (!d || d.online === false) { el.innerHTML = 'TV offline.'; return; }
+  if ((d.build || 0) < 29) { el.innerHTML = '<span style="color:var(--warn)">Precisa do app da TV atualizado (Liberar › Atualizar o app da TV).</span>'; return; }
+  if (d.dnsSupported === false) { el.innerHTML = `<span style="color:var(--warn)">Android ${esc(d.android || '?')}: trocar o DNS pelo painel só funciona no Android 9 ou mais novo.</span>`; return; }
+  let h = 'DNS agora: <b>' + esc(dnsLabel(d)) + '</b>';
+  if (!d.dnsCan) h += '<br><span style="color:var(--warn)">Precisa do Modo avançado ligado (ou da liberação pelo PC) para trocar.</span>';
+  if (d.dnsRemovedAt) h += `<br><span style="color:var(--warn)">Segurança: tirei o DNS ${esc(d.dnsRemovedHost || '')} em ${esc(hora(d.dnsRemovedAt))} porque ${d.dnsRemovedWhy === 'internet' ? 'a internet parou (recoloco quando ela voltar)' : 'ele parou de responder'}.</span>`;
+  el.innerHTML = h;
+  const sel = $('dnssel');
+  if (sel && document.activeElement !== sel && document.activeElement !== $('dnshost') && !sel.dataset.touched) {
+    const v = d.dnsMode === 'hostname' ? d.dnsHost : d.dnsMode === 'off' ? 'off' : 'auto';
+    if ([...sel.options].some((o) => o.value === v)) { sel.value = v; $('dnshost').style.display = 'none'; }
+    else if (v) { sel.value = 'custom'; $('dnshost').value = v; $('dnshost').style.display = ''; }
+  }
+}
+function dnsChoice() {
+  const v = $('dnssel').value;
+  if (v === 'auto' || v === 'off') return { mode: v, host: '' };
+  const host = v === 'custom' ? $('dnshost').value.trim().toLowerCase().replace(/^(tls|https):\/\//, '').replace(/[\/:].*$/, '') : v;
+  if (!host) { toast('Digite o nome do servidor DNS', 'error'); return null; }
+  if (/^[0-9.]+$/.test(host) || host.includes(':')) { toast('O DNS privado do Android usa NOME (ex.: dns.google), não IP', 'error'); return null; }
+  return { mode: 'hostname', host };
+}
+function dnsSet() {
+  const d = devices.find((x) => x.id === current); if (!d) return toast('Selecione um cliente', 'error');
+  if ((d.build || 0) < 29) return toast('Atualize o app desta TV primeiro', 'error');
+  const c = dnsChoice(); if (!c) return;
+  $('dnssel').dataset.touched = '';
+  send({ type: 'dns', ...c });
+  toast('Trocando o DNS e testando (até ~25 s)…');
+}
+function dnsAll() {
+  const c = dnsChoice(); if (!c) return;
+  const all = devices.filter((x) => x.online !== false);
+  const ok = all.filter((x) => (x.build || 0) >= 29 && x.dnsSupported && x.dnsCan);
+  if (!ok.length) return toast('Nenhuma TV online com app atualizado, Android 9+ e Modo avançado/liberação', 'error');
+  const nome = c.mode === 'hostname' ? c.host : c.mode === 'off' ? 'Desligado' : 'Automático';
+  if (!confirm(`Colocar o DNS "${nome}" em ${ok.length} TV${ok.length > 1 ? 's' : ''} online?\nCada TV testa e volta sozinha se não funcionar.` + (all.length > ok.length ? `\n(${all.length - ok.length} TV(s) sem suporte ficam de fora)` : ''))) return;
+  ok.forEach((x, i) => setTimeout(() => ws.send(JSON.stringify({ type: 'cmd', id: x.id, cmd: { type: 'dns', ...c } })), i * 300));
+  toast(`Mandei para ${ok.length} TV${ok.length > 1 ? 's' : ''}. O resultado aparece no Log.`, 'ok');
+}
 function deleteClient(d) {
   ws.send(JSON.stringify({ type: 'deleteClient', id: d.id }));
   if (current === d.id) {
@@ -1006,6 +1079,7 @@ function renderHead() {
   ].join('');
   $('adbstate').innerHTML = 'Situação: <b>' + esc(d.adb || 'precisa atualizar o app') + '</b>';
   $('verinfo').innerHTML = `Versão na TV: <b>${esc((d.agentVersion || '?') + (d.build ? '.' + d.build : ''))}</b>` + (old ? ' · <span style="color:var(--warn)">tem versão nova</span>' : '');
+  renderDns(d);
   $('devinfo').innerHTML = [
     '<b>' + esc(d.model || d.name) + '</b>', d.android && 'Android ' + esc(d.android), d.screen && 'Tela ' + esc(d.screen),
     d.storage && 'Armazenamento: ' + esc(d.storage), 'App versão ' + esc(d.agentVersion || '?'), d.ip && 'IP: ' + esc(d.ip),
