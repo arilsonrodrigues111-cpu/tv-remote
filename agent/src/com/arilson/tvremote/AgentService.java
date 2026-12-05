@@ -377,6 +377,7 @@ public class AgentService extends Service {
                 }});
                 return;
             }
+            case "dnsTest": Dns.test(this, this); return;
             case "apps": sendApps(); return;
             case "allApps": sendAllApps(); return;
             case "launcher": {
