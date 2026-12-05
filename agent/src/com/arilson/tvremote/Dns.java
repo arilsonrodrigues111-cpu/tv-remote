@@ -170,6 +170,48 @@ final class Dns {
         }});
     }
 
+    /** Testador: o que a TV está usando de verdade agora (servidores da rede, DNS privado, quem responde). */
+    static void test(final Context c, final AgentService svc) {
+        io.execute(new Runnable() { public void run() {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("type", "dnsTest").put("supported", supported()).put("android", Build.VERSION.RELEASE);
+                if (supported()) o.put("mode", curMode(c)).put("host", curHost(c));
+                android.net.ConnectivityManager cm = (android.net.ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
+                android.net.Network n = cm.getActiveNetwork();
+                if (n != null) {
+                    android.net.NetworkInfo ni = cm.getNetworkInfo(n);
+                    if (ni != null) o.put("net", ni.getTypeName());
+                    android.net.LinkProperties lp = cm.getLinkProperties(n);
+                    if (lp != null) {
+                        org.json.JSONArray a = new org.json.JSONArray();
+                        for (InetAddress x : lp.getDnsServers()) a.put(x.getHostAddress());
+                        o.put("servers", a);
+                        if (Build.VERSION.SDK_INT >= 28) {
+                            o.put("privateActive", lp.isPrivateDnsActive());
+                            if (lp.getPrivateDnsServerName() != null) o.put("privateName", lp.getPrivateDnsServerName());
+                        }
+                    }
+                }
+                o.put("internet", internetOk());
+                long t0 = System.currentTimeMillis();
+                boolean ok = dnsOk();
+                o.put("resolves", ok).put("ms", System.currentTimeMillis() - t0);
+                // whoami.akamai.net devolve o IP do servidor DNS que fez a consulta lá fora
+                try {
+                    Future<String> f = io.submit(new java.util.concurrent.Callable<String>() { public String call() throws Exception {
+                        return InetAddress.getByName("whoami.akamai.net").getHostAddress();
+                    }});
+                    o.put("resolverIp", f.get(7, TimeUnit.SECONDS));
+                } catch (Exception ignored) {}
+                SharedPreferences p = sp(c);
+                long at = p.getLong("dns_removed_at", 0);
+                if (at > 0) o.put("removedAt", at).put("removedHost", p.getString("dns_removed_host", "")).put("removedWhy", p.getString("dns_removed_why", ""));
+            } catch (Throwable e) { try { o.put("error", String.valueOf(e)); } catch (Exception ignored) {} }
+            svc.sendJson(o);
+        }});
+    }
+
     /** Vigia: a cada 30 s (10 s quando falhando). */
     static synchronized void startGuard(final Context ctx) {
         if (guard != null && guard.isAlive()) return;
