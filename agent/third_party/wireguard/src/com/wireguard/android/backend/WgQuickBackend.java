@@ -71,7 +71,7 @@ public final class WgQuickBackend implements Backend {
             return Collections.emptySet();
         }
         // wg puts all interface names on the same line. Split them into separate elements.
-        return Set.of(output.get(0).split(" "));
+        return new java.util.HashSet<>(java.util.Arrays.asList(output.get(0).split(" ")));
     }
 
     @Override
