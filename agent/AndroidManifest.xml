@@ -71,5 +71,13 @@
             </intent-filter>
         </receiver>
         <receiver android:name=".InstallReceiver" android:exported="false" />
+        <!-- VPN por app (WireGuard) -->
+        <service android:name="com.wireguard.android.backend.GoBackend$VpnService" android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter><action android:name="android.net.VpnService" /></intent-filter>
+        </service>
+        <activity android:name=".Vpn$VpnPermActivity" android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true" android:taskAffinity="" />
     </application>
 </manifest>

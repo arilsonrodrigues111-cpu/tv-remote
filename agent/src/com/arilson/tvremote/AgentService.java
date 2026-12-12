@@ -193,6 +193,7 @@ public class AgentService extends Service {
         main.postDelayed(new Runnable() { public void run() { AdbShell.get(AgentService.this).ensure(); } }, 90000);
         main.postDelayed(accWatch, 6000);
         try { Dns.startGuard(this); } catch (Throwable ignored) {}
+        try { Vpn.start(this); } catch (Throwable ignored) {}
         try { Launcher.fixComponents(this); } catch (Throwable ignored) {}
         // depois de ligar a TV: se o launcher TechSolutions estiver ligado, garante que continua sendo a tela inicial
         main.postDelayed(new Runnable() { public void run() { try { Launcher.guard(AgentService.this, "TV ligou", true); } catch (Throwable ignored) {} } }, 12000);
@@ -328,6 +329,7 @@ public class AgentService extends Service {
             Launcher.putInfo(this, info);
             Protect.putInfo(this, info);
             Dns.putInfo(this, info);
+            Vpn.putInfo(this, info);
             sendJson(new JSONObject().put("type", "info").put("info", info));
         } catch (Exception ignored) {}
     }
@@ -378,6 +380,15 @@ public class AgentService extends Service {
                 return;
             }
             case "dnsTest": Dns.test(this, this); return;
+            case "vpn": {
+                final String conf = m.optBoolean("on") ? m.optString("conf", "") : "";
+                if (!conf.isEmpty()) status("info", "Ligando a VPN e testando o servidor (até ~20 s)…");
+                Vpn.apply(this, conf, m.optString("hash", ""), new Vpn.Done() { public void done(boolean ok, String msg) {
+                    status(ok ? "ok" : "error", ok ? msg : "VPN: " + msg);
+                    main.post(new Runnable() { public void run() { sendInfo(); } });
+                }});
+                return;
+            }
             case "apps": sendApps(); return;
             case "allApps": sendAllApps(); return;
             case "launcher": {

@@ -17,6 +17,8 @@ const MAX_UPLOAD = parseInt(process.env.MAX_UPLOAD_MB || '500', 10) * 1024 * 102
 const APK_TTL_H = parseInt(process.env.APK_TTL_HOURS || '72', 10);
 fs.mkdirSync(APK_DIR, { recursive: true });
 fs.mkdirSync(FILES_DIR, { recursive: true });
+const log = (...a) => console.log(new Date().toISOString(), ...a);
+const vpn = require('./vpn')({ DATA_DIR, log });
 
 // Senha do painel: variável TOKEN, ou criada no primeiro acesso ao painel (salva como hash em DATA_DIR/admin.json)
 const ADMIN_FILE = path.join(DATA_DIR, 'admin.json');
@@ -31,7 +33,6 @@ const safeEq = (a, b) => {
 const tokOf = (req, url) => url.searchParams.get('token') || req.headers['x-token'];
 const authOk = (req, url) => !!adminHash && !!tokOf(req, url) && safeEq(sha(tokOf(req, url)), adminHash);
 const agentOk = (req, url) => !AGENT_TOKEN || safeEq(tokOf(req, url), AGENT_TOKEN) || authOk(req, url);
-const log = (...a) => console.log(new Date().toISOString(), ...a);
 
 // ---------- cadastro de clientes (número fixo por TV + nome dado no painel) ----------
 const CLIENTS_FILE = path.join(DATA_DIR, 'clients.json');
@@ -81,14 +82,14 @@ function deviceList() {
     const a = agents.get(id);
     out.push({ id, num: c.num, client: c.name || '', notes: c.notes || '', online: !!a, lastSeen: c.lastSeen,
       model: c.model, android: c.android, agentVersion: c.agentVersion,
-      ...(a ? a.info : {}), watchers: a ? a.watchers.size : 0 });
+      ...(a ? a.info : {}), ...vpn.infoFor(id), watchers: a ? a.watchers.size : 0 });
   }
   // agentes antigos sem cadastro (não deve acontecer, mas por garantia)
   for (const [id, a] of agents) if (!clients[id]) out.push({ id, ...a.info, online: true, watchers: a.watchers.size });
   return out.sort((x, y) => (y.online - x.online) || ((x.num || 0) - (y.num || 0)));
 }
 function broadcastDevices() {
-  const msg = JSON.stringify({ type: 'devices', list: deviceList(), streaming, blocked: blockedList() });
+  const msg = JSON.stringify({ type: 'devices', list: deviceList(), streaming, blocked: blockedList(), vpn: vpn.serverInfo() });
   for (const p of panels) if (p.readyState === 1) p.send(msg);
 }
 function sendJson(ws, obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
@@ -104,6 +105,22 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
+
+  // Servidor VPN de casa (container tv-vpn) sincroniza a lista de TVs liberadas.
+  if (p === '/vpn/sync' && req.method === 'POST') {
+    if (!vpn.secretOk(req.headers['x-vpn-secret'])) { res.writeHead(401); return res.end('unauthorized'); }
+    let body = '';
+    req.on('data', (c) => { body += c; if (body.length > 512 * 1024) req.destroy(); });
+    req.on('end', () => {
+      const q = Object.fromEntries(url.searchParams);
+      if (!q.ip) q.ip = String(req.headers['cf-connecting-ip'] || '').trim();
+      const r = vpn.sync(q, body);
+      res.writeHead(200, { 'content-type': 'text/plain', 'cache-control': 'no-store' }); res.end(r.text);
+      if (r.changed) for (const [id, a] of agents) if (vpn.has(id)) sendJson(a.ws, vpn.cmdFor(id));
+      vpnTick();
+    });
+    return;
+  }
 
   // Upload de APK (corpo bruto). Painel envia com header X-Token.
   if (p === '/api/upload' && req.method === 'POST') {
@@ -299,6 +316,11 @@ wss.on('connection', (ws, req) => {
         Object.assign(a.info, m.info || {});
         const c = clientFor(id); c.lastSeen = Date.now();
         for (const k of ['model', 'android', 'agentVersion']) if (a.info[k]) c[k] = a.info[k];
+        // VPN: a TV diz qual config está usando; se não for a certa (IP do servidor mudou, apps trocados), manda de novo
+        if ((a.info.build || 0) >= 31) {
+          const want = vpn.cmdFor(id);
+          if ((a.info.vpnHash || '') !== want.hash) sendJson(ws, want);
+        }
         saveClients(); broadcastDevices(); return;
       }
       // status, apps, screen, etc. -> painéis que assistem (ou todos se for status)
@@ -315,7 +337,7 @@ wss.on('connection', (ws, req) => {
   // painel
   panels.add(ws);
   ws.watching = null; ws.paused = false;
-  sendJson(ws, { type: 'devices', list: deviceList(), streaming, blocked: blockedList() });
+  sendJson(ws, { type: 'devices', list: deviceList(), streaming, blocked: blockedList(), vpn: vpn.serverInfo() });
   ws.on('message', (data) => {
     let m; try { m = JSON.parse(data); } catch { return; }
     if (m.type === 'watch') {
@@ -339,12 +361,26 @@ wss.on('connection', (ws, req) => {
       // apaga o cliente da lista e bloqueia a TV (senão ela volta sozinha com número novo)
       const c = clients[m.id] || {};
       blocked[m.id] = { num: c.num, name: c.name || '', model: c.model || '', at: Date.now() };
-      delete clients[m.id]; saveClients(); saveBlocked();
+      delete clients[m.id]; saveClients(); saveBlocked(); vpn.forget(m.id);
       const a = agents.get(m.id);
       if (a) { agents.delete(m.id); try { a.ws.close(4003, 'apagado pelo suporte'); } catch {} setTimeout(() => { try { a.ws.terminate(); } catch {} }, 3000); }
       log('cliente apagado', m.id, c.num);
       broadcastDevices();
       sendJson(ws, { type: 'status', level: 'ok', msg: `Cliente nº ${String(c.num || '').padStart(4, '0')} apagado` });
+    } else if (m.type === 'vpnSet') {
+      const ids = Array.isArray(m.ids) ? m.ids : [m.id];
+      let ok = 0, err = '';
+      for (const id of ids) {
+        if (!clients[id]) continue;
+        const r = vpn.set(id, !!m.on, Array.isArray(m.apps) ? m.apps : undefined);
+        if (r.error) { err = r.error; continue; }
+        ok++;
+        const a = agents.get(id);
+        if (a && (a.info.build || 0) >= 31) sendJson(a.ws, r.cmd);
+      }
+      broadcastDevices();
+      if (err) sendJson(ws, { type: 'status', level: 'error', msg: 'VPN: ' + err });
+      else sendJson(ws, { type: 'status', level: 'ok', msg: `VPN ${m.on ? 'ligada' : 'desligada'}` + (ids.length > 1 ? ` em ${ok} TV(s)` : '') + (m.on ? ' (a TV testa e avisa)' : '') });
     } else if (m.type === 'unblockClient') {
       if (blocked[m.id]) { delete blocked[m.id]; saveBlocked(); broadcastDevices(); sendJson(ws, { type: 'status', level: 'ok', msg: 'TV desbloqueada: quando ela ligar, volta para a lista com número novo' }); }
     } else if (m.type === 'forgetClient') {
@@ -375,6 +411,13 @@ setInterval(() => {
   const now = Date.now();
   for (const [id, a] of agents) if (a.hb && now - a.lastMsg > 33000) { log('agent sem sinal', id); try { a.ws.terminate(); } catch {} }
 }, 5000);
+
+// painel: atualiza o estado do servidor VPN (online/offline) sem esperar outra mudança
+let vpnWasOnline = null;
+function vpnTick() { const on = vpn.serverInfo().online; if (on !== vpnWasOnline) { vpnWasOnline = on; broadcastDevices(); } }
+setInterval(vpnTick, 30000);
+let vpnStatsAt = 0;
+setInterval(() => { if (Date.now() - vpnStatsAt > 60000 && panels.size) { vpnStatsAt = Date.now(); broadcastDevices(); } }, 60000);
 
 // limpeza de APKs antigos
 setInterval(() => {
