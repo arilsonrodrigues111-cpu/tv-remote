@@ -556,6 +556,19 @@
             </div>
           </div>
           <div class="sec">
+            <h3>🔒 VPN por app (sai pelo servidor)</h3>
+            <div class="hint" id="vpnsrv" style="margin-bottom:6px">—</div>
+            <div class="hint" id="vpnstate" style="margin-bottom:8px">—</div>
+            <div class="row" style="align-items:center"><b class="grow">Apps que passam pela VPN</b><button onclick="send({type:'apps'})">Atualizar lista</button></div>
+            <div id="vpnapps" style="max-height:220px;overflow:auto;margin:6px 0;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:2px 10px"></div>
+            <div class="row" style="flex-wrap:wrap;margin-top:6px">
+              <button class="pri" onclick="vpnSet(true)">Ligar nesta TV</button>
+              <button onclick="vpnSet(false)">Desligar nesta TV</button>
+              <button onclick="vpnAll()" title="Liga a VPN com os mesmos apps em todas as TVs online (app 2.5.31+)">Ligar em todas as TVs online</button>
+            </div>
+            <div class="hint" style="margin-top:6px">Só os apps marcados saem pela internet do seu servidor (WireGuard); o resto da TV e o controle continuam na internet do cliente. <b>Segurança:</b> se o servidor não responder, a TV desliga a VPN sozinha (os apps voltam para a internet normal) e tenta de novo a cada 5 min.</div>
+          </div>
+          <div class="sec">
             <h3>💬 Mensagem na tela da TV</h3>
             <div class="row"><input id="toast" class="grow" placeholder="Texto para aparecer na TV" onkeydown="if(event.key==='Enter'){event.preventDefault();sendToast()}"><button onclick="sendToast()">Mostrar</button></div>
           </div>
@@ -633,11 +646,11 @@ function connect() {
       return;
     }
     const m = JSON.parse(ev.data);
-    if (m.type === 'devices') { devices = m.list; if ('streaming' in m) { streamApk = m.streaming; renderStreaming(); } if (m.blocked) { blockedTvs = m.blocked; renderBlocked(); } renderDevices(); if (appMode === 'home' && !homeBusy) renderApps(); }
+    if (m.type === 'devices') { devices = m.list; if (m.vpn) vpnSrv = m.vpn; if ('streaming' in m) { streamApk = m.streaming; renderStreaming(); } if (m.blocked) { blockedTvs = m.blocked; renderBlocked(); } renderDevices(); if (appMode === 'home' && !homeBusy) renderApps(); }
     else if (m.type === 'launcherApps') { launcherApps = m.list || []; if (appMode === 'home') renderApps(); }
     else if (m.type === 'status') { log(`[${devName(m.device)}] ${m.msg}`, m.level); if (m.device === current || !m.device) toast(m.msg, m.level); }
     else if (m.type === 'dnsTest') onDnsTest(m);
-    else if (m.type === 'apps') { apps = m.list.sort((a, b) => a.label.localeCompare(b.label)); renderApps(); }
+    else if (m.type === 'apps') { apps = m.list.sort((a, b) => a.label.localeCompare(b.label)); renderApps(); renderVpnApps(curDev()); }
     else if (m.type === 'progress') setProg(m.key || m.name, m.pct, `TV baixando ${m.name}`);
     else if (m.type === 'tree') {
       treeNodes = m.nodes || []; treeFocus = m.focus || null; treeApp = m.app || ''; treeMsg = m; treeBlack = imgIsBlack();
@@ -985,6 +998,50 @@ function appsOnlyAll() {
   ok.forEach((x, i) => setTimeout(() => ws.send(JSON.stringify({ type: 'cmd', id: x.id, cmd: { type: 'appsOnly', on: true } })), i * 400));
   toast(`Mandei ligar em ${ok.length} TV${ok.length > 1 ? 's' : ''}. O resultado aparece no Log.`, 'ok');
 }
+// ---------- VPN por app ----------
+let vpnSrv = {}, vpnSel = null, vpnSelDev = null;
+const fmtB = (b) => b >= 1073741824 ? (b / 1073741824).toFixed(1).replace('.', ',') + ' GB' : (b / 1048576).toFixed(1).replace('.', ',') + ' MB';
+function renderVpn(d) {
+  const sv = $('vpnsrv'); if (!sv) return;
+  sv.innerHTML = vpnSrv.online
+    ? `Servidor VPN: <b style="color:var(--ok)">online</b> · ${esc(vpnSrv.endpoint)} · ${vpnSrv.tvs || 0} TV(s) liberada(s)`
+    : `Servidor VPN: <b style="color:var(--warn)">${vpnSrv.seen ? 'offline desde ' + esc(hora(vpnSrv.seen)) : 'ainda não instalado'}</b>`
+      + ` <button style="padding:2px 8px;font-size:12px" onclick="this.nextElementSibling.style.display='';this.remove()">ver chave</button><span style="display:none"> · VPN_SECRET do container tv-vpn: <code>${esc(vpnSrv.secret || '')}</code></span>`;
+  const el = $('vpnstate');
+  if (!d || !d.id) { el.textContent = '—'; return; }
+  if ((d.build || 0) < 31) { el.innerHTML = '<span style="color:var(--warn)">Precisa do app 2.5.31 ou mais novo nesta TV.</span>'; }
+  else if (!d.vpnOn) el.innerHTML = 'VPN nesta TV: <b>desligada</b>';
+  else {
+    const names = (d.vpnApps || []).map(vpnLabel).join(', ');
+    let h = `VPN nesta TV: <b>${d.vpnUp ? '<span style="color:var(--ok)">ligada</span>' : '<span style="color:var(--warn)">ligada no painel, túnel parado</span>'}</b> · ${esc(names)}`;
+    if (d.vpnUp && d.vpnHs) h += `<br>Último contato com o servidor: ${esc(ago(d.vpnHs))} · tráfego ↓ ${fmtB(d.vpnRx || 0)} ↑ ${fmtB(d.vpnTx || 0)}`;
+    if (d.vpnErr) h += `<br><span style="color:var(--warn)">${esc(d.vpnErr)}${d.vpnRetryAt ? ' · tenta de novo ' + esc(hora(d.vpnRetryAt)) : ''}</span>`;
+    el.innerHTML = h;
+  }
+  renderVpnApps(d);
+}
+function vpnLabel(pkg) { const a = apps.find((x) => x.pkg === pkg) || (allApps || []).find((x) => x.pkg === pkg); return a ? a.label : pkg; }
+function renderVpnApps(d) {
+  const box = $('vpnapps'); if (!box || !d) return;
+  if (vpnSelDev !== d.id) { vpnSelDev = d.id; vpnSel = new Set(d.vpnApps || []); }
+  if (!apps.length) { box.innerHTML = '<span class="hint">Clique em “Atualizar lista” para ver os apps da TV.</span>'; return; }
+  const list = [...apps]; for (const p of vpnSel) if (!list.some((a) => a.pkg === p)) list.push({ pkg: p, label: p });
+  box.innerHTML = list.filter((a) => a.pkg !== 'com.arilson.tvremote').map((a) => `<label style="display:flex;gap:6px;align-items:center;font-size:13px;cursor:pointer"><input type="checkbox" ${vpnSel.has(a.pkg) ? 'checked' : ''} onchange="this.checked?vpnSel.add('${esc(a.pkg)}'):vpnSel.delete('${esc(a.pkg)}')"> ${esc(a.label)}</label>`).join('');
+}
+function vpnSet(on) {
+  if (!current) return toast('Selecione uma TV', 'error');
+  if (on && !(vpnSel && vpnSel.size)) return toast('Marque pelo menos um app', 'error');
+  ws.send(JSON.stringify({ type: 'vpnSet', id: current, on, apps: [...(vpnSel || [])] }));
+  if (on) toast('Ligando a VPN e testando (até ~20 s)…');
+}
+function vpnAll() {
+  if (!(vpnSel && vpnSel.size)) return toast('Marque pelo menos um app', 'error');
+  const ok = devices.filter((x) => x.online !== false && (x.build || 0) >= 31);
+  if (!ok.length) return toast('Nenhuma TV online com app 2.5.31+', 'error');
+  if (!confirm(`Ligar a VPN (${[...vpnSel].map(vpnLabel).join(', ')}) em ${ok.length} TV(s) online?\nTV sem o app instalado ignora; se o servidor não responder, cada TV desliga sozinha.`)) return;
+  ws.send(JSON.stringify({ type: 'vpnSet', ids: ok.map((x) => x.id), on: true, apps: [...vpnSel] }));
+}
+
 // ---------- DNS ----------
 const DNS_NAMES = { 'one.one.one.one': 'Cloudflare', '1dot1dot1dot1.cloudflare-dns.com': 'Cloudflare', 'family.cloudflare-dns.com': 'Cloudflare Família', 'dns.google': 'Google', 'dns.opendns.com': 'OpenDNS', 'familyshield.opendns.com': 'OpenDNS FamilyShield', 'dns.adguard-dns.com': 'AdGuard', 'family.adguard-dns.com': 'AdGuard Família', 'dns.quad9.net': 'Quad9' };
 function dnsLabel(d) {
@@ -1117,6 +1174,7 @@ function renderHead() {
   $('adbstate').innerHTML = 'Situação: <b>' + esc(d.adb || 'precisa atualizar o app') + '</b>';
   $('verinfo').innerHTML = `Versão na TV: <b>${esc((d.agentVersion || '?') + (d.build ? '.' + d.build : ''))}</b>` + (old ? ' · <span style="color:var(--warn)">tem versão nova</span>' : '');
   renderDns(d);
+  renderVpn(d);
   $('devinfo').innerHTML = [
     '<b>' + esc(d.model || d.name) + '</b>', d.android && 'Android ' + esc(d.android), d.screen && 'Tela ' + esc(d.screen),
     d.storage && 'Armazenamento: ' + esc(d.storage), 'App versão ' + esc(d.agentVersion || '?'), d.ip && 'IP: ' + esc(d.ip),

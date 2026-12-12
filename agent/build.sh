@@ -35,13 +35,15 @@ sed -e "s/android:versionCode=\"1\"/android:versionCode=\"$VCODE\"/" -e "s/andro
 aapt package -f -m -J $OUT/gen -M $OUT/AndroidManifest.xml -S $OUT/res -I "$ANDROID_JAR"
 CP="$ANDROID_JAR:libs/okhttp-3.12.13.jar:libs/okio-1.17.6.jar"
 javac -nowarn -source 8 -target 8 -bootclasspath "$ANDROID_JAR" -cp "$CP" -d $OUT/classes \
-  $(find src $OUT/gen -name '*.java') 2>&1 | grep -v -E 'warning: \[options\]|^1 warning|^4 warnings|^3 warnings' || true
+  $(find src third_party/wireguard/src $OUT/gen -name '*.java') 2>&1 | grep -v -E 'warning: \[options\]|^1 warning|^4 warnings|^3 warnings' || true
 dalvik-exchange --dex --min-sdk-version=24 --output=$OUT/classes.dex $OUT/classes libs/okhttp-3.12.13.jar libs/okio-1.17.6.jar
 aapt package -f -M $OUT/AndroidManifest.xml -S $OUT/res -I "$ANDROID_JAR" -F $OUT/unsigned.apk
 # recursos do okhttp (publicsuffixes) precisam ir junto
 (cd $OUT && aapt add unsigned.apk classes.dex >/dev/null)
+# WireGuard (VPN por app): biblioteca nativa libwg-go.so por arquitetura (lib/<abi>/)
+mkdir -p $OUT/native/lib && cp -r third_party/wireguard/jni/* $OUT/native/lib/ && (cd $OUT/native && zip -qr ../unsigned.apk lib)
 mkdir -p $OUT/jres && (cd $OUT/jres && unzip -qo ../../libs/okhttp-3.12.13.jar 'okhttp3/internal/publicsuffix/*' && zip -qr ../unsigned.apk okhttp3)
-zipalign -f 4 $OUT/unsigned.apk $OUT/aligned.apk
+zipalign -f -p 4 $OUT/unsigned.apk $OUT/aligned.apk
 KS=keystore.jks
 if [ ! -f $KS ]; then
   keytool -genkeypair -keystore $KS -storepass tvremote -keypass tvremote -alias agent -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=TV Remote Agent" 2>/dev/null
