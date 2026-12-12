@@ -8,3 +8,4 @@ Ajustes para compilar com `javac -source 8` + `dalvik-exchange` (sem Gradle/D8):
 - `record PeerStats` virou classe normal (Statistics.java);
 - `NonNullForAll` sem javax.annotation; `androidx.annotation`/`androidx.collection.ArraySet` com stubs mínimos;
 - `newIncompleteFuture()` (API 31) trocado por `new CompletableFuture<>()`.
+- APIs acima do Android 7 trocadas: `List.of`/`Set.of` (API 30) → `Arrays.asList`/`HashSet`; `java.time` (API 26) em InetEndpoint → `System.currentTimeMillis()`.

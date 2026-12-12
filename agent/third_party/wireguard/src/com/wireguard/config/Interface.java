@@ -369,11 +369,11 @@ public final class Interface {
         }
 
         public Builder parseExcludedApplications(final CharSequence apps) {
-            return excludeApplications(List.of(Attribute.split(apps)));
+            return excludeApplications(java.util.Arrays.asList(Attribute.split(apps)));
         }
 
         public Builder parseIncludedApplications(final CharSequence apps) {
-            return includeApplications(List.of(Attribute.split(apps)));
+            return includeApplications(java.util.Arrays.asList(Attribute.split(apps)));
         }
 
         public Builder parseListenPort(final String listenPort) throws BadConfigException {
