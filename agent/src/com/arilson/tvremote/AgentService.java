@@ -104,6 +104,8 @@ public class AgentService extends Service {
             a.run("dumpsys deviceidle whitelist +" + me + " >/dev/null 2>&1");
             // permissão do sistema para o app religar o controle sozinho (vale mesmo depois de desligar a depuração)
             a.run("pm grant " + me + " android.permission.WRITE_SECURE_SETTINGS");
+            // Android 13+: "configurações restritas" de APK instalado fora da loja desligam a acessibilidade sozinhas
+            if (android.os.Build.VERSION.SDK_INT >= 33) a.run(AccGuard.UNRESTRICT.replace("%s", me));
             // só mexe na acessibilidade se o controle NÃO estiver rodando (antes reescrevia sempre e podia derrubar)
             if (!AccGuard.running()) AccGuard.repair(s, "modo avançado", true);
             // launcher TechSolutions ligado: confere se continua sendo a tela inicial
@@ -516,7 +518,8 @@ public class AgentService extends Service {
         new Thread(new Runnable() { public void run() {
             final String local = Diag.report(AgentService.this);
             if (!AdbShell.isReady()) { sendDiagText(local + "\n(Sem Modo avançado: o log completo do sistema não está disponível.)\n"); return; }
-            String cmd = "echo '— QUEM MEXEU NA LISTA DE ACESSIBILIDADE (pkg = app que gravou por último)'; dumpsys settings 2>/dev/null | grep -iE 'enabled_accessibility_services|accessibility_enabled' | head -30; echo; "
+            String cmd = "echo '— CONFIGURAÇÕES RESTRITAS (Android 13+; deny = derruba o controle)'; appops get " + getPackageName() + " ACCESS_RESTRICTED_SETTINGS 2>&1 | head -3; echo; "
+                    + "echo '— QUEM MEXEU NA LISTA DE ACESSIBILIDADE (pkg = app que gravou por último)'; dumpsys settings 2>/dev/null | grep -iE 'enabled_accessibility_services|accessibility_enabled' | head -30; echo; "
                     + "echo '— SERVIÇOS DE ACESSIBILIDADE (sistema)'; dumpsys accessibility 2>&1 | grep -iE 'Bound services|Enabled services|Binding services|Crashed services|tvremote|isEnabled|touchExploration' | head -40; "
                     + "echo; echo '— LOG DO SISTEMA (trechos sobre o app e a acessibilidade)'; "
                     + "logcat -d -v time -t 6000 2>&1 | grep -iE 'tvremote|TechSolutions|accessib|AndroidRuntime|FATAL|lowmemory|am_kill|am_crash|am_anr|died' | tail -220";

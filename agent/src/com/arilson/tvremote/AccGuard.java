@@ -17,6 +17,8 @@ import java.util.LinkedHashSet;
  */
 final class AccGuard {
     static final String KEY = "enabled_accessibility_services";
+    /** Libera as "configurações restritas" do Android 13+ (sem isso o sistema tira a acessibilidade de APK sideload). */
+    static final String UNRESTRICT = "appops set %s ACCESS_RESTRICTED_SETTINGS allow";
     static volatile long lastLost = 0;       // quando o Android desligou o serviço por último
     static volatile int repairs = 0;
     private static volatile long missingSince = 0;
@@ -128,6 +130,8 @@ final class AccGuard {
         final String on = others.isEmpty() ? component(c) : others + ":" + component(c);
         Diag.event("religando o controle (" + why + (secure ? ", permissão" : ", adb") + ")");
         AgentService.status("info", "Religando o controle da TV sozinho…");
+        if (secure && AdbShell.isReady() && android.os.Build.VERSION.SDK_INT >= 33)
+            AdbShell.get(c).run(UNRESTRICT.replace("%s", c.getPackageName()));
         if (secure) {
             final boolean toggle = wasIn;
             new Thread(new Runnable() { public void run() {
@@ -138,16 +142,17 @@ final class AccGuard {
                     Settings.Secure.putInt(cr, "accessibility_enabled", 1);
                 } catch (Throwable e) {
                     Diag.event("religar falhou: " + e);
-                    if (AdbShell.isReady()) AdbShell.get(c).run(shellCmd(toggle, others, on));
+                    if (AdbShell.isReady()) AdbShell.get(c).run(shellCmd(c, toggle, others, on));
                 }
             }}, "acc-fix").start();
         } else {
-            AdbShell.get(c).run(shellCmd(wasIn, others, on));
+            AdbShell.get(c).run(shellCmd(c, wasIn, others, on));
         }
     }
 
-    private static String shellCmd(boolean toggle, String others, String on) {
+    private static String shellCmd(Context c, boolean toggle, String others, String on) {
+        String pre = android.os.Build.VERSION.SDK_INT >= 33 ? UNRESTRICT.replace("%s", c.getPackageName()) + "; " : "";
         String off = others.isEmpty() ? "settings put secure " + KEY + " ''" : "settings put secure " + KEY + " '" + others + "'";
-        return (toggle ? off + "; sleep 1; " : "") + "settings put secure " + KEY + " '" + on + "'; settings put secure accessibility_enabled 1";
+        return pre + (toggle ? off + "; sleep 1; " : "") + "settings put secure " + KEY + " '" + on + "'; settings put secure accessibility_enabled 1";
     }
 }
