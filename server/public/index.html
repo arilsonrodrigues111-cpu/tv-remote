@@ -301,6 +301,10 @@
   <input id="cmName" placeholder="Ex.: João da Silva" maxlength="80">
   <label>Observações (telefone, endereço, plano...)</label>
   <textarea id="cmNotes" rows="4" maxlength="500" placeholder="Opcional"></textarea>
+  <label>🔒 Esconder da lista (palavra secreta)</label>
+  <input id="cmSecret" maxlength="60" autocomplete="off" placeholder="Vazio = aparece normal">
+  <div class="hint" id="cmSecretHint" style="margin-top:4px">Com uma palavra aqui, o aparelho some da lista, das contagens e dos comandos "em todas as TVs". Para ver, digite a palavra exata no 🔎 Buscar.</div>
+  <div class="row" id="cmSecretRow" style="display:none"><span class="hint grow">Escondido. Digite outra palavra para trocar.</span><button type="button" class="ghost" id="cmUnhide">Deixar visível</button></div>
   <div class="row"><button type="button" class="ghost" id="cmForget" style="color:#f87171" title="Tira o cliente da lista e desliga a TV dele do suporte">🗑 Apagar cliente</button><span class="grow"></span>
     <button type="button" onclick="closeModal()">Cancelar</button><button class="accent">Salvar</button></div>
 </form></div>
@@ -323,7 +327,7 @@
   <aside class="clients">
     <div class="head">
       <h2>Clientes <span id="devcount"></span></h2>
-      <input id="devq" placeholder="🔎  Buscar nº ou nome" oninput="renderDevices()">
+      <input id="devq" placeholder="🔎  Buscar nº ou nome" oninput="devSearch()">
       <div class="seg" id="devseg">
         <button data-f="all" class="on">Todos<b id="cAll">0</b></button>
         <button data-f="on">Online<b id="cOn">0</b></button>
@@ -924,7 +928,7 @@ function watch(id) {
   treeNodes = []; if (treeOn) drawTree();
   $('screen').style.display = 'none'; $('placeholder').style.display = ''; $('placeholder').innerHTML = '<div class="big">⏳</div>Conectando na TV…';
   renderDevices(); setQuality();
-  try { localStorage.setItem('tvr_last', id); } catch {}
+  try { const dd = devices.find((x) => x.id === id); if (dd && isHidden(dd)) localStorage.removeItem('tvr_last'); else localStorage.setItem('tvr_last', id); } catch {}
 }
 function ago(t) {
   if (!t) return ''; const s = (Date.now() - t) / 1000;
@@ -961,7 +965,7 @@ function devCard(d) {
   const online = d.online !== false;
   div.className = 'dev' + (d.id === current ? ' sel' : '') + (online ? '' : ' offline');
   div.innerHTML = `<div class="num"><small>CLIENTE</small>${pad4(d.num)}</div>
-    <div class="info"><div class="name"><span class="dot ${online ? 'on' : 'off'}"></span><span class="grow" style="overflow:hidden;text-overflow:ellipsis">${esc(d.client || 'Sem nome')}</span><button class="devdel" title="Apagar cliente">🗑</button></div>
+    <div class="info"><div class="name"><span class="dot ${online ? 'on' : 'off'}"></span><span class="grow" style="overflow:hidden;text-overflow:ellipsis">${isHidden(d) ? '🔒 ' : ''}${esc(d.client || 'Sem nome')}</span><button class="devdel" title="Apagar cliente">🗑</button></div>
     <div class="sub">${esc([d.model, d.android && 'Android ' + d.android, d.agentVersion && 'v' + d.agentVersion + (d.build ? '.' + d.build : '')].filter(Boolean).join(' · '))}</div>
     <div class="badges">${online ? [
       `<span class="bdg ${d.capturing ? 'ok' : 'bad'}" title="Ver a tela">tela ${d.capturing ? '✓' : '✗'}</span>`,
@@ -990,7 +994,7 @@ function appsOnly(on) {
   toast((on ? 'Ligando' : 'Desligando') + ' o Modo somente apps (a TV abre as Configurações por uns segundos)…');
 }
 function appsOnlyAll() {
-  const all = devices.filter((x) => x.online !== false && isGoogleTv(x));
+  const all = visDevs().filter((x) => x.online !== false && isGoogleTv(x));
   const ok = all.filter((x) => (x.build || 0) >= 25 && x.accessibility !== false);
   const skip = all.length - ok.length;
   if (!ok.length) return toast(all.length ? 'Nenhuma Google TV online com o app atualizado e o controle ligado' : 'Nenhuma Google TV online agora', 'error');
@@ -1036,7 +1040,7 @@ function vpnSet(on) {
 }
 function vpnAll() {
   if (!(vpnSel && vpnSel.size)) return toast('Marque pelo menos um app', 'error');
-  const ok = devices.filter((x) => x.online !== false && (x.build || 0) >= 31);
+  const ok = visDevs().filter((x) => x.online !== false && (x.build || 0) >= 31);
   if (!ok.length) return toast('Nenhuma TV online com app 2.5.31+', 'error');
   if (!confirm(`Ligar a VPN (${[...vpnSel].map(vpnLabel).join(', ')}) em ${ok.length} TV(s) online?\nTV sem o app instalado ignora; se o servidor não responder, cada TV desliga sozinha.`)) return;
   ws.send(JSON.stringify({ type: 'vpnSet', ids: ok.map((x) => x.id), on: true, apps: [...vpnSel] }));
@@ -1114,7 +1118,7 @@ async function onDnsTest(m) {
 }
 function dnsAll() {
   const c = dnsChoice(); if (!c) return;
-  const all = devices.filter((x) => x.online !== false);
+  const all = visDevs().filter((x) => x.online !== false);
   const ok = all.filter((x) => (x.build || 0) >= 29 && x.dnsSupported && x.dnsCan);
   if (!ok.length) return toast('Nenhuma TV online com app atualizado, Android 9+ e Modo avançado/liberação', 'error');
   const nome = c.mode === 'hostname' ? c.host : c.mode === 'off' ? 'Desligado' : 'Automático';
@@ -1130,16 +1134,29 @@ function deleteClient(d) {
   }
 }
 setInterval(() => { try { if (devices.length) renderDevices(); } catch {} }, 60000);
+// ---------- aparelhos escondidos (palavra secreta digitada no Buscar) ----------
+let qHash = '';
+async function hideHashOf(w) {
+  w = (w || '').trim().toLowerCase(); if (!w || !(window.crypto && crypto.subtle)) return '';
+  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('tvr-hide:' + w));
+  return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+async function devSearch() { const v = $('devq').value; const h = await hideHashOf(v); if ($('devq').value === v) { qHash = h; renderDevices(); } }
+const isHidden = (d) => !!d.hideHash;
+const revealed = (d) => isHidden(d) && !!qHash && d.hideHash === qHash;
+const visDevs = () => devices.filter((d) => !isHidden(d)); // listas e comandos "em todas" nunca incluem o escondido
 function renderDevices() {
   const el = $('devs'), q = ($('devq').value || '').toLowerCase().trim();
   const isOn = (d) => d.online !== false;
-  const nOn = devices.filter(isOn).length;
-  $('cAll').textContent = devices.length; $('cOn').textContent = nOn; $('cOff').textContent = devices.length - nOn;
+  const vis = visDevs();
+  const nOn = vis.filter(isOn).length;
+  $('cAll').textContent = vis.length; $('cOn').textContent = nOn; $('cOff').textContent = vis.length - nOn;
   $('devcount').textContent = '';
   const match = (d) => !q || pad4(d.num).includes(q) || String(d.num || '').includes(q) || (d.client || '').toLowerCase().includes(q) || (d.model || '').toLowerCase().includes(q);
-  const list = devices.filter(match);
+  const secret = devices.filter(revealed);
+  const list = secret.length ? secret : vis.filter(match);
   el.innerHTML = '';
-  if (!devices.length) { el.innerHTML = '<div class="hint" style="padding:10px">Nenhum cliente ainda. Instale o app na TV: <b>suporte.arilsondev.com/agent.apk</b></div>'; renderHead(); return; }
+  if (!vis.length && !secret.length) { el.innerHTML = '<div class="hint" style="padding:10px">Nenhum cliente ainda. Instale o app na TV: <b>suporte.arilsondev.com/agent.apk</b></div>'; renderHead(); return; }
   const on = list.filter(isOn), off = list.filter((d) => !isOn(d));
   const group = (title, arr) => {
     if (!arr.length) return;
@@ -1148,7 +1165,7 @@ function renderDevices() {
   };
   if (devFilter !== 'off') group('Online', on);
   if (devFilter !== 'on') group('Offline', off);
-  if (!el.children.length) el.innerHTML = `<div class="hint" style="padding:10px">${q ? 'Nenhum cliente encontrado.' : devFilter === 'on' ? 'Nenhuma TV online agora.' : 'Nenhuma TV offline.'}</div>`;
+  if (!el.children.length) el.innerHTML = `<div class="hint" style="padding:10px">${secret.length ? 'Nenhum aparelho escondido neste filtro (mude para Todos).' : q ? 'Nenhum cliente encontrado.' : devFilter === 'on' ? 'Nenhuma TV online agora.' : 'Nenhuma TV offline.'}</div>`;
   renderHead();
 }
 function permRow(ok, title, desc, btn, onclick) {
@@ -1197,7 +1214,9 @@ function openClient() {
   const d = devices.find((x) => x.id === current); if (!d) return toast('Selecione um cliente', 'error');
   $('cmNum').innerHTML = `<small>CLIENTE</small>${pad4(d.num)}`;
   $('cmModel').textContent = [d.model, d.android && 'Android ' + d.android].filter(Boolean).join(' · ');
-  $('cmName').value = d.client || ''; $('cmNotes').value = d.notes || '';
+  $('cmName').value = d.client || ''; $('cmNotes').value = d.notes || ''; $('cmSecret').value = '';
+  $('cmSecretRow').style.display = isHidden(d) ? '' : 'none';
+  $('cmUnhide').onclick = () => { ws.send(JSON.stringify({ type: 'setClient', id: d.id, secret: '' })); closeModal(); toast('Aparelho visível de novo na lista', 'ok'); };
   $('cmForget').style.display = ''; $('cmForget').textContent = '🗑 Apagar cliente'; $('cmForget').classList.remove('danger');
   $('cmForget').onclick = () => {
     if (!$('cmForget').classList.contains('danger')) { $('cmForget').textContent = 'Clique de novo para apagar'; $('cmForget').classList.add('danger'); return; }
@@ -1208,8 +1227,10 @@ function openClient() {
 function closeModal() { $('clientModal').classList.remove('on'); }
 function saveClient(e) {
   e.preventDefault();
-  ws.send(JSON.stringify({ type: 'setClient', id: current, name: $('cmName').value, notes: $('cmNotes').value }));
-  closeModal(); toast('Cliente salvo', 'ok'); return false;
+  const sec = $('cmSecret').value.trim(), m = { type: 'setClient', id: current, name: $('cmName').value, notes: $('cmNotes').value };
+  if (sec) { m.secret = sec; try { localStorage.removeItem('tvr_last'); } catch {} }
+  ws.send(JSON.stringify(m));
+  closeModal(); toast(sec ? 'Salvo e escondido. Para ver: digite a palavra no Buscar' : 'Cliente salvo', 'ok'); return false;
 }
 $('clientModal').addEventListener('click', (e) => { if (e.target.id === 'clientModal') closeModal(); });
 
@@ -1378,7 +1399,7 @@ function renderHome() {
   const adb = d.adb === 'ativo', on = !!d.launcher, off = d.stockOff || [], stock = d.stockHomes || [];
   if (isGoogleTv(d)) {
     const g = document.createElement('div'); g.className = 'sec';
-    const nAll = devices.filter((x) => x.online !== false && isGoogleTv(x)).length;
+    const nAll = visDevs().filter((x) => x.online !== false && isGoogleTv(x)).length;
     g.innerHTML = `<h3>Google TV: Modo somente apps</h3>
       <div class="hint" style="margin-bottom:8px">Tira da tela inicial do Google as recomendações de filmes e séries e a maior parte dos anúncios (fica só a fileira de apps). O app da TV faz os cliques sozinho nas Configurações, não precisa do Modo avançado. Some também a lista de interesses do Google.</div>
       ${(d.build || 0) < 25 ? '<div class="warnbox">Precisa do app da TV atualizado (Mais › Atualizar o app da TV).</div>' : ''}

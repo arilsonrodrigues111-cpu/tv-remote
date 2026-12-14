@@ -80,7 +80,7 @@ function deviceList() {
   const out = [];
   for (const [id, c] of Object.entries(clients)) {
     const a = agents.get(id);
-    out.push({ id, num: c.num, client: c.name || '', notes: c.notes || '', online: !!a, lastSeen: c.lastSeen,
+    out.push({ id, num: c.num, client: c.name || '', notes: c.notes || '', hideHash: c.hideHash || '', online: !!a, lastSeen: c.lastSeen,
       model: c.model, android: c.android, agentVersion: c.agentVersion,
       ...(a ? a.info : {}), ...vpn.infoFor(id), watchers: a ? a.watchers.size : 0 });
   }
@@ -355,6 +355,8 @@ wss.on('connection', (ws, req) => {
       const c = clients[m.id]; if (!c) return;
       if (typeof m.name === 'string') c.name = m.name.slice(0, 80).trim();
       if (typeof m.notes === 'string') c.notes = m.notes.slice(0, 500);
+      // palavra secreta: aparelho some da lista e só aparece digitando a palavra na busca ('' = visível)
+      if (typeof m.secret === 'string') { const w = m.secret.trim().toLowerCase().slice(0, 60); if (w) c.hideHash = sha('tvr-hide:' + w); else delete c.hideHash; }
       saveClients(); broadcastDevices();
       const a = agents.get(m.id); if (a) sendJson(a.ws, { type: 'assigned', num: c.num, client: c.name });
     } else if (m.type === 'deleteClient') {
