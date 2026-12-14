@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.KeyguardManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
@@ -465,6 +466,19 @@ public class AgentService extends Service {
         }
         if ("key".equals(type) && adbKey(m.getString("key"))) return;
         if ("text".equals(type) && acc == null && AdbShell.isReady()) { adbText(m.getString("text")); return; }
+        // Tela de bloqueio: a Acessibilidade é barrada pelo Android no keyguard; com Modo avançado, manda o gesto por ADB.
+        if (AdbShell.isReady() && isLocked() && ("tap".equals(type) || "longpress".equals(type) || "swipe".equals(type))) {
+            readScreenSize();
+            if ("swipe".equals(type)) {
+                AdbShell.get(this).run("input swipe " + (int) (m.getDouble("x1") * screenW) + " " + (int) (m.getDouble("y1") * screenH)
+                        + " " + (int) (m.getDouble("x2") * screenW) + " " + (int) (m.getDouble("y2") * screenH) + " " + m.optLong("ms", 300));
+            } else {
+                int x = (int) (m.getDouble("x") * screenW), y = (int) (m.getDouble("y") * screenH);
+                if ("longpress".equals(type)) AdbShell.get(this).run("input swipe " + x + " " + y + " " + x + " " + y + " 600");
+                else AdbShell.get(this).run("input tap " + x + " " + y);
+            }
+            return;
+        }
         if (acc == null) { status("error", "Acessibilidade desativada na TV: ative em Configurações > Acessibilidade > " + getString(R.string.app_name)); return; }
         readScreenSize();
         switch (type) {
@@ -1048,6 +1062,11 @@ public class AgentService extends Service {
     }
 
     // ---------------- captura de tela ----------------
+    private boolean isLocked() {
+        try { KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE); return km != null && km.isKeyguardLocked(); }
+        catch (Throwable t) { return false; }
+    }
+
     private void readScreenSize() {
         DisplayMetrics dm = new DisplayMetrics();
         ((WindowManager) getSystemService(WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(dm);
