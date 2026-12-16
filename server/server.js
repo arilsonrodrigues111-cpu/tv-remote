@@ -57,6 +57,44 @@ function clientFor(id) {
   return clients[id];
 }
 
+// ---------- manutenção automática (1x por dia, quando a TV fica online) ----------
+// 1) desliga o Play Protect (app 2.5.36+, com controle ou Modo avançado); 2) atualiza o TechSolutions se estiver antigo.
+// APP_BUILD = build do agent.apk servido em /agent.apk — SUBIR a cada versão nova do app.
+const APP_BUILD = Number(process.env.APP_BUILD) || 36;
+const AUTO_FILE = path.join(DATA_DIR, 'auto.json');
+let auto = { on: true };
+try { auto = { ...auto, ...JSON.parse(fs.readFileSync(AUTO_FILE, 'utf8')) }; } catch {}
+function saveAuto() { try { fs.writeFileSync(AUTO_FILE, JSON.stringify(auto)); } catch {} }
+const today = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10); // dia no horário de Brasília
+function autoStatus(id, msg, level = 'info') {
+  const out = JSON.stringify({ type: 'status', level, msg: 'Automático: ' + msg, device: id });
+  for (const p of panels) if (p.readyState === 1) p.send(out);
+  log('auto', id, msg);
+}
+function autoRun(id, a) {
+  if (!auto.on || agents.get(id) !== a) return;
+  const c = clients[id]; if (!c || c.hideHash) return; // aparelho escondido fica fora
+  const i = a.info, d = today(), tag = 'TV ' + String(c.num || '').padStart(4, '0');
+  let ppSent = false;
+  if ((i.build || 0) >= 36 && i.ppGms && i.pp !== 'off' && (i.accessibility || i.selfFix) && c.autoPP !== d) {
+    c.autoPP = d; saveClients();
+    sendJson(a.ws, { type: 'playProtect', on: false });
+    autoStatus(id, tag + ': desativando o Play Protect');
+    ppSent = true;
+  }
+  if ((i.build || 0) < APP_BUILD && c.autoUpd !== d) {
+    c.autoUpd = d; saveClients();
+    const go = () => {
+      clearTimeout(a.ppTimer); a.ppDone = null;
+      if (agents.get(id) !== a) return;
+      sendJson(a.ws, { type: 'selfUpdate' });
+      autoStatus(id, `${tag}: atualizando o app (v2.5.${i.build || '?'} → v2.5.${APP_BUILD})`);
+    };
+    // atualiza assim que a TV responder que terminou o Play Protect (no máx. 40 s); sem Play Protect, na hora
+    if (ppSent) { a.ppDone = go; a.ppTimer = setTimeout(go, 40000); } else go();
+  }
+}
+
 // TVs apagadas pelo painel (cliente que não é mais atendido): não conseguem mais se conectar.
 const BLOCKED_FILE = path.join(DATA_DIR, 'blocked.json');
 let blocked = {}; // id -> { num, name, model, at }
@@ -89,7 +127,7 @@ function deviceList() {
   return out.sort((x, y) => (y.online - x.online) || ((x.num || 0) - (y.num || 0)));
 }
 function broadcastDevices() {
-  const msg = JSON.stringify({ type: 'devices', list: deviceList(), streaming, blocked: blockedList(), vpn: vpn.serverInfo() });
+  const msg = JSON.stringify({ type: 'devices', list: deviceList(), streaming, blocked: blockedList(), vpn: vpn.serverInfo(), appBuild: APP_BUILD, autoOn: auto.on });
   for (const p of panels) if (p.readyState === 1) p.send(msg);
 }
 function sendJson(ws, obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
@@ -321,8 +359,11 @@ wss.on('connection', (ws, req) => {
           const want = vpn.cmdFor(id);
           if ((a.info.vpnHash || '') !== want.hash) sendJson(ws, want);
         }
+        // 1ª info com versão depois de conectar: espera 3 s a TV assentar e roda a manutenção do dia
+        if (!a.autoArmed && a.info.build) { a.autoArmed = true; setTimeout(() => autoRun(id, a), 3000); }
         saveClients(); broadcastDevices(); return;
       }
+      if (m.type === 'status' && a.ppDone && m.level !== 'info' && /^Play Protect:/.test(m.msg || '')) a.ppDone();
       // status, apps, screen, etc. -> painéis que assistem (ou todos se for status)
       const out = JSON.stringify({ ...m, device: id });
       const targets = m.type === 'status' ? panels : a.watchers;
@@ -337,7 +378,7 @@ wss.on('connection', (ws, req) => {
   // painel
   panels.add(ws);
   ws.watching = null; ws.paused = false;
-  sendJson(ws, { type: 'devices', list: deviceList(), streaming, blocked: blockedList(), vpn: vpn.serverInfo() });
+  sendJson(ws, { type: 'devices', list: deviceList(), streaming, blocked: blockedList(), vpn: vpn.serverInfo(), appBuild: APP_BUILD, autoOn: auto.on });
   ws.on('message', (data) => {
     let m; try { m = JSON.parse(data); } catch { return; }
     if (m.type === 'watch') {
@@ -383,6 +424,9 @@ wss.on('connection', (ws, req) => {
       broadcastDevices();
       if (err) sendJson(ws, { type: 'status', level: 'error', msg: 'VPN: ' + err });
       else sendJson(ws, { type: 'status', level: 'ok', msg: `VPN ${m.on ? 'ligada' : 'desligada'}` + (ids.length > 1 ? ` em ${ok} TV(s)` : '') + (m.on ? ' (a TV testa e avisa)' : '') });
+    } else if (m.type === 'autoSet') {
+      auto.on = !!m.on; saveAuto(); broadcastDevices();
+      sendJson(ws, { type: 'status', level: 'ok', msg: 'Atualização automática ' + (auto.on ? 'ligada' : 'desligada') });
     } else if (m.type === 'unblockClient') {
       if (blocked[m.id]) { delete blocked[m.id]; saveBlocked(); broadcastDevices(); sendJson(ws, { type: 'status', level: 'ok', msg: 'TV desbloqueada: quando ela ligar, volta para a lista com número novo' }); }
     } else if (m.type === 'forgetClient') {

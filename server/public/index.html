@@ -667,7 +667,7 @@ function connect() {
       return;
     }
     const m = JSON.parse(ev.data);
-    if (m.type === 'devices') { devices = m.list; if (m.vpn) vpnSrv = m.vpn; if ('streaming' in m) { streamApk = m.streaming; renderStreaming(); } if (m.blocked) { blockedTvs = m.blocked; renderBlocked(); } renderDevices(); if (appMode === 'home' && !homeBusy) renderApps(); }
+    if (m.type === 'devices') { devices = m.list; if (m.appBuild) APP_BUILD = m.appBuild; if ('autoOn' in m) autoOn = m.autoOn; if (m.vpn) vpnSrv = m.vpn; if ('streaming' in m) { streamApk = m.streaming; renderStreaming(); } if (m.blocked) { blockedTvs = m.blocked; renderBlocked(); } renderDevices(); if (appMode === 'home' && !homeBusy) renderApps(); }
     else if (m.type === 'launcherApps') { launcherApps = m.list || []; if (appMode === 'home') renderApps(); }
     else if (m.type === 'status') { log(`[${devName(m.device)}] ${m.msg}`, m.level); if (m.device === current || !m.device) toast(m.msg, m.level); }
     else if (m.type === 'dnsTest') onDnsTest(m);
@@ -1198,8 +1198,8 @@ async function devSearch() { const v = $('devq').value; const h = await hideHash
 const isHidden = (d) => !!d.hideHash;
 const revealed = (d) => isHidden(d) && !!qHash && d.hideHash === qHash;
 // Build mais novo do app: o que vem junto com este painel ou o maior que alguma TV já mandou
-const APP_BUILD = 36;
-const latestBuild = () => Math.max(APP_BUILD, ...devices.map((d) => d.build || 0));
+let APP_BUILD = 36, autoOn = true; // vêm do servidor (lista de devices)
+const latestBuild = () => APP_BUILD;
 const isOld = (d) => (d.build || 0) < latestBuild();
 function updateOldOnline() {
   const ok = visDevs().filter((d) => d.online !== false && isOld(d));
@@ -1226,7 +1226,8 @@ function renderDevices() {
   const fl = devFilter === 'vpn' ? list.filter((d) => d.vpnOn) : devFilter === 'new' ? list.filter((d) => !isOld(d)) : devFilter === 'old' ? list.filter(isOld) : list;
   if (devFilter === 'new' || devFilter === 'old') {
     const h = document.createElement('div'); h.className = 'hint'; h.style.padding = '6px 10px';
-    h.innerHTML = `Versão mais nova: <b>v2.5.${latestBuild()}</b>` + (devFilter === 'old' && fl.some(isOn) ? ' · <a href="#" style="color:var(--accent,#f97316)" onclick="updateOldOnline();return false">Atualizar as online</a>' : '');
+    h.innerHTML = `Versão mais nova: <b>v2.5.${latestBuild()}</b>` + (devFilter === 'old' && fl.some(isOn) ? ' · <a href="#" style="color:var(--accent,#f97316)" onclick="updateOldOnline();return false">Atualizar as online</a>' : '')
+      + `<br><label style="cursor:pointer" title="1x por dia, quando a TV fica online: desativa o Play Protect (app 2.5.36+) e atualiza o app se estiver antigo"><input type="checkbox" ${autoOn ? 'checked' : ''} onchange="ws.send(JSON.stringify({type:'autoSet',on:this.checked}))"> Automático: ao ficar online (1x por dia) desativa o Play Protect e atualiza o app</label>`;
     el.appendChild(h);
   }
   const on = fl.filter(isOn), off = fl.filter((d) => !isOn(d));
