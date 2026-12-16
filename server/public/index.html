@@ -542,7 +542,8 @@
               <button class="pri" onclick="ppSet(false)">Desativar o Play Protect nesta TV</button>
               <button onclick="ppSet(true)">Reativar nesta TV</button>
               <button onclick="ppAll()" title="Desativa o Play Protect em todas as TVs online com o app atualizado">Desativar em todas as TVs online</button>
-              <button onclick="ppStore()" title="Liga de novo a Play Store (com.android.vending) se ela foi desativada para instalar o TechSolutions">Reativar a Play Store</button>
+              <button onclick="ppStore(false)" title="Desativa a Play Store (com.android.vending): o Play Protect para de barrar a instalação do TechSolutions">Desativar a Play Store</button>
+              <button onclick="ppStore(true)" title="Liga de novo a Play Store (com.android.vending) se ela foi desativada para instalar o TechSolutions">Reativar a Play Store</button>
             </div>
             <div class="hint" style="margin-top:6px">Desliga a verificação do Play Protect para ele não barrar nem remover o TechSolutions e os apps do cliente, <b>sem precisar desativar a Play Store</b>. Usa o Modo avançado/liberação pelo PC (chave do sistema) e o controle (abre a tela do Play Protect e desliga a chave). Ao instalar apps pelo painel, o controle também toca sozinho em “Instalar mesmo assim” no aviso do Play Protect.</div>
           </div>
@@ -1172,9 +1173,10 @@ function ppAll() {
   ok.forEach((x, i) => setTimeout(() => ws.send(JSON.stringify({ type: 'cmd', id: x.id, cmd: { type: 'playProtect', on: false } })), i * 400));
   toast(`Mandei para ${ok.length} TV${ok.length > 1 ? 's' : ''}. O resultado aparece no Log.`, 'ok');
 }
-function ppStore() {
+function ppStore(on) {
   const d = devices.find((x) => x.id === current); if (!d) return toast('Selecione um cliente', 'error');
-  send({ type: 'pkgAction', action: 'enable', pkg: 'com.android.vending', sys: true, label: 'Play Store' });
+  if (!on && !confirm('Desativar a Play Store nesta TV?\nO cliente fica sem a loja até você clicar em “Reativar a Play Store”.')) return;
+  send({ type: 'pkgAction', action: on ? 'enable' : 'disable', pkg: 'com.android.vending', sys: true, label: 'Play Store' });
   setTimeout(() => send({ type: 'info' }), 2500);
 }
 function deleteClient(d) {
