@@ -333,6 +333,7 @@ public class AgentService extends Service {
             Protect.putInfo(this, info);
             Dns.putInfo(this, info);
             Vpn.putInfo(this, info);
+            PlayProtect.putInfo(this, info);
             sendJson(new JSONObject().put("type", "info").put("info", info));
         } catch (Exception ignored) {}
     }
@@ -388,6 +389,15 @@ public class AgentService extends Service {
                 if (!conf.isEmpty()) status("info", "Ligando a VPN e testando o servidor (até ~20 s)…");
                 Vpn.apply(this, conf, m.optString("hash", ""), new Vpn.Done() { public void done(boolean ok, String msg) {
                     status(ok ? "ok" : "error", ok ? msg : "VPN: " + msg);
+                    main.post(new Runnable() { public void run() { sendInfo(); } });
+                }});
+                return;
+            }
+            case "playProtect": {
+                final boolean on = m.optBoolean("on");
+                status("info", (on ? "Religando" : "Desligando") + " o Google Play Protect na TV…");
+                PlayProtect.apply(this, on, new PlayProtect.Done() { public void done(boolean ok, String msg) {
+                    status(ok ? "ok" : "error", "Play Protect: " + msg);
                     main.post(new Runnable() { public void run() { sendInfo(); } });
                 }});
                 return;

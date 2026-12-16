@@ -177,6 +177,8 @@ public class HomeActivity extends Activity {
         gear.setId(View.generateViewId());
         gear.setFocusable(true);
         gear.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { openSettings(); } });
+        // segurar OK na engrenagem = configurações simples (as de TV)
+        gear.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) { openSimpleSettings(); return true; } });
         gear.setOnFocusChangeListener(new View.OnFocusChangeListener() { public void onFocusChange(View v, boolean f) { v.invalidate(); } });
         top.addView(gear, new LinearLayout.LayoutParams(px(60), px(60)));
         clock = txt("", 40, Color.WHITE, false);
@@ -494,9 +496,45 @@ public class HomeActivity extends Activity {
         }
     }
 
+    /** Engrenagem: tenta as Configurações completas (com.android.settings, a "de celular" que os TV box
+     *  costumam ter além da de TV). Se o aparelho não tiver (Google TV, Fire TV etc.), abre a simples. */
     private void openSettings() {
+        Intent full = fullSettingsIntent();
+        if (full != null) {
+            try { startActivity(full); return; } catch (Throwable ignored) {}
+        }
+        openSimpleSettings();
+    }
+
+    private void openSimpleSettings() {
         try { startActivity(new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
         catch (Throwable e) { android.widget.Toast.makeText(this, "Configurações indisponíveis", android.widget.Toast.LENGTH_SHORT).show(); }
+    }
+
+    private static final String FULL_SETTINGS = "com.android.settings";
+
+    private Intent fullSettingsIntent() {
+        PackageManager pm = getPackageManager();
+        try {
+            // 1) a atividade de lançador do pacote completo (é a que aparece como 2ª engrenagem nos box)
+            Intent q = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(FULL_SETTINGS);
+            List<ResolveInfo> l = pm.queryIntentActivities(q, 0);
+            ActivityInfo ai = null;
+            if (l != null) for (ResolveInfo r : l) {
+                if (r.activityInfo != null && r.activityInfo.exported && r.activityInfo.enabled) { ai = r.activityInfo; break; }
+            }
+            // 2) sem ícone de lançador: tenta o Settings padrão do AOSP direto
+            if (ai == null) {
+                Intent d = new Intent(Intent.ACTION_MAIN).setClassName(FULL_SETTINGS, FULL_SETTINGS + ".Settings");
+                ResolveInfo r = pm.resolveActivity(d, 0);
+                if (r != null && r.activityInfo != null && r.activityInfo.exported && r.activityInfo.enabled
+                        && FULL_SETTINGS.equals(r.activityInfo.packageName)) ai = r.activityInfo;
+            }
+            if (ai == null) return null;
+            return new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                    .setClassName(ai.packageName, ai.name)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        } catch (Throwable e) { return null; }
     }
 
     // ---------------- mudar a ordem ----------------
