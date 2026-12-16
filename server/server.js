@@ -75,20 +75,23 @@ function autoRun(id, a) {
   if (!auto.on || agents.get(id) !== a) return;
   const c = clients[id]; if (!c || c.hideHash) return; // aparelho escondido fica fora
   const i = a.info, d = today(), tag = 'TV ' + String(c.num || '').padStart(4, '0');
-  let wait = 0;
+  let ppSent = false;
   if ((i.build || 0) >= 36 && i.ppGms && i.pp !== 'off' && (i.accessibility || i.selfFix) && c.autoPP !== d) {
     c.autoPP = d; saveClients();
     sendJson(a.ws, { type: 'playProtect', on: false });
     autoStatus(id, tag + ': desativando o Play Protect');
-    wait = 45000; // a TV abre a tela do Play Protect e volta; depois atualiza
+    ppSent = true;
   }
   if ((i.build || 0) < APP_BUILD && c.autoUpd !== d) {
     c.autoUpd = d; saveClients();
-    setTimeout(() => {
+    const go = () => {
+      clearTimeout(a.ppTimer); a.ppDone = null;
       if (agents.get(id) !== a) return;
       sendJson(a.ws, { type: 'selfUpdate' });
       autoStatus(id, `${tag}: atualizando o app (v2.5.${i.build || '?'} → v2.5.${APP_BUILD})`);
-    }, wait);
+    };
+    // atualiza assim que a TV responder que terminou o Play Protect (no máx. 40 s); sem Play Protect, na hora
+    if (ppSent) { a.ppDone = go; a.ppTimer = setTimeout(go, 40000); } else go();
   }
 }
 
@@ -356,10 +359,11 @@ wss.on('connection', (ws, req) => {
           const want = vpn.cmdFor(id);
           if ((a.info.vpnHash || '') !== want.hash) sendJson(ws, want);
         }
-        // 1ª info com versão depois de conectar: espera a TV assentar e roda a manutenção do dia
-        if (!a.autoArmed && a.info.build) { a.autoArmed = true; setTimeout(() => autoRun(id, a), 20000); }
+        // 1ª info com versão depois de conectar: espera 3 s a TV assentar e roda a manutenção do dia
+        if (!a.autoArmed && a.info.build) { a.autoArmed = true; setTimeout(() => autoRun(id, a), 3000); }
         saveClients(); broadcastDevices(); return;
       }
+      if (m.type === 'status' && a.ppDone && m.level !== 'info' && /^Play Protect:/.test(m.msg || '')) a.ppDone();
       // status, apps, screen, etc. -> painéis que assistem (ou todos se for status)
       const out = JSON.stringify({ ...m, device: id });
       const targets = m.type === 'status' ? panels : a.watchers;
