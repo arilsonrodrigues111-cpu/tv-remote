@@ -347,6 +347,89 @@ public class RemoteAccessibility extends AccessibilityService {
         for (AccessibilityNodeInfo x : all) if (x.isScrollable() && x.isVisibleToUser()) { x.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD); }
     }
 
+    // ---------- Google Play Protect: chave "Verificar apps com o Play Protect" ----------
+    private static int ppStep, ppTries, ppClicks;
+    private static boolean ppWant;
+    private static long ppUntil;
+    private static Result ppCb;
+    private static final String[] PP_CONFIRM_OFF = { "desativar", "desligar", "turn off", "desactivar", "ok", "aceptar" };
+    private static final String[] PP_CONFIRM_ON = { "ativar", "ligar", "turn on", "activar", "ok", "aceptar" };
+
+    /** Abre a tela do Play Protect e liga/desliga a chave de verificação pela acessibilidade. */
+    static void playProtectSwitch(Context c, boolean wantOn, Result cb) {
+        if (instance == null) { cb.done(false, "precisa do controle ligado"); return; }
+        wh.removeCallbacks(ppTick);
+        ppWant = wantOn; ppCb = cb; ppStep = 1; ppTries = 0; ppClicks = 0;
+        ppUntil = System.currentTimeMillis() + 35000;
+        if (!PlayProtect.openScreen(c)) { ppEnd(false, "não achei a tela do Play Protect neste aparelho"); return; }
+        wh.postDelayed(ppTick, 2500);
+    }
+    private static void ppEnd(boolean ok, String msg) {
+        wh.removeCallbacks(ppTick);
+        Result cb = ppCb; ppCb = null; ppStep = 0;
+        Diag.event("play protect (tela): " + msg);
+        final RemoteAccessibility s = instance;
+        if (s != null) wh.postDelayed(new Runnable() { public void run() { s.performGlobalAction(GLOBAL_ACTION_HOME); } }, 700);
+        if (cb != null) try { cb.done(ok, msg); } catch (Throwable ignored) {}
+    }
+    private static final Runnable ppTick = new Runnable() { public void run() {
+        RemoteAccessibility s = instance;
+        if (ppStep == 0) return;
+        if (s == null) { ppEnd(false, "o controle caiu no meio"); return; }
+        if (System.currentTimeMillis() > ppUntil) { ppEnd(false, ppClicks > 0 ? "toquei na chave mas não confirmou; confira na TV" : "não achei a chave de verificação na tela do Play Protect"); return; }
+        long next = 800;
+        try { next = s.ppRun(); } catch (Throwable t) { ppTries++; }
+        if (ppStep != 0) wh.postDelayed(this, next);
+    }};
+    private static boolean isPpSwitchText(String t) {
+        if (t.contains("melhorar") || t.contains("improve") || t.contains("mejorar")) return false;
+        if (t.contains("play protect")) return t.contains("verific") || t.contains("scan") || t.contains("analis") || t.contains("analiz")
+                || t.contains("examin") || t.contains("escane") || t.contains("buscar");
+        return t.equals("verificar apps") || t.equals("verify apps") || t.startsWith("verificar apps,") || t.startsWith("verify apps,");
+    }
+    /** Retorna o atraso até o próximo passo. */
+    private long ppRun() {
+        List<AccessibilityNodeInfo> all = aoNodes();
+        // diálogo de confirmação ("Desativar o Play Protect?")
+        if (ppClicks > 0) {
+            for (AccessibilityNodeInfo x : all) {
+                if (!x.isVisibleToUser() || x.isCheckable()) continue;
+                String t = txt(x);
+                for (String w : ppWant ? PP_CONFIRM_ON : PP_CONFIRM_OFF) if (t.equals(w)) {
+                    AccessibilityNodeInfo row = clickable(x);
+                    if (row != null && row.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return 1500;
+                }
+            }
+        }
+        AccessibilityNodeInfo label = null;
+        for (AccessibilityNodeInfo x : all) if (x.isVisibleToUser() && isPpSwitchText(txt(x))) { label = x; break; }
+        if (label == null) {
+            ppTries++;
+            // tela do Play Protect da Play Store: a engrenagem (Configurações) leva às chaves
+            if (ppTries % 3 == 2) for (AccessibilityNodeInfo x : all) {
+                String t = txt(x);
+                if (x.isVisibleToUser() && (t.equals("configurações") || t.equals("configuracoes") || t.equals("settings") || t.equals("configuración") || t.equals("ajustes"))) {
+                    AccessibilityNodeInfo row = clickable(x);
+                    if (row != null && row.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return 1800;
+                }
+            }
+            if (ppTries % 4 == 3) scrollAny(all);
+            return 800;
+        }
+        AccessibilityNodeInfo row = clickable(label);
+        AccessibilityNodeInfo sw = label.isCheckable() ? label : null;
+        for (AccessibilityNodeInfo p = row != null ? row : label.getParent(); sw == null && p != null; ) { sw = firstCheckable(p, 0); if (sw != null) break; p = p.getParent(); if (p == null || p.getChildCount() > 12) break; }
+        if (sw != null && sw.isChecked() == ppWant) { ppEnd(true, ppClicks > 0 ? (ppWant ? "ligado ✓" : "desligado ✓") : (ppWant ? "já estava ligado ✓" : "já estava desligado ✓")); return 0; }
+        if (sw == null && ppClicks > 0 && ppTries > 6) { ppEnd(true, "toquei na chave (a tela não mostra se ficou ligada); confira na TV"); return 0; }
+        if (ppClicks >= 3) { ppTries++; return 1000; }
+        AccessibilityNodeInfo tgt = row != null ? row : sw;
+        if (tgt == null) { ppTries++; return 800; }
+        if (tgt.isFocusable() && !tgt.isFocused() && ppTries % 2 == 0) { tgt.performAction(AccessibilityNodeInfo.ACTION_FOCUS); ppTries++; return 600; }
+        if (tgt.performAction(AccessibilityNodeInfo.ACTION_CLICK) || (sw != null && sw.performAction(AccessibilityNodeInfo.ACTION_CLICK))) { ppClicks++; ppTries = 0; return 1500; }
+        ppTries++;
+        return 800;
+    }
+
     /** Sai das Configurações que o app abriu (Voltar até sair, no máximo 4 vezes). */
     static void leaveSettings() { leaveSettings(4); }
     private static void leaveSettings(final int left) {
@@ -589,6 +672,7 @@ public class RemoteAccessibility extends AccessibilityService {
                 if (acceptIn(r, DEBUG_WORDS)) return true;
                 continue;
             }
+            if (!projectionMode && (installer || p.equals("com.android.vending") || p.equals("com.google.android.gms")) && acceptPlayProtect(r)) return true;
             if (projectionMode ? !system : !installer) continue;
             if (acceptIn(r, projectionMode ? PROJECTION_WORDS : INSTALL_WORDS)) return true;
         }
@@ -633,6 +717,36 @@ public class RemoteAccessibility extends AccessibilityService {
                 for (int up = 0; up < 2 && target != null && !target.isClickable(); up++) target = target.getParent();
                 if (target == null || !target.isClickable()) continue;
                 if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true;
+            }
+        }
+        return false;
+    }
+
+    // Diálogo do Play Protect na hora de instalar ("Bloqueado pelo Play Protect" / "Enviar app para verificação?")
+    private static final String[] PP_INSTALL = { "instalar mesmo assim", "instalar assim mesmo", "instalar de qualquer forma", "instalar de qualquer maneira",
+            "install anyway", "instalar de todos modos", "instalar igualmente", "instalar sem verificar", "install without scanning", "instalar sin analizar" };
+    private static final String[] PP_NOSEND = { "não enviar", "nao enviar", "don't send", "dont send", "no enviar" };
+    private static final String[] PP_MORE = { "mais detalhes", "more details", "más detalles", "mas detalles", "detalhes", "details" };
+    /** Durante uma instalação pelo painel: passa pelo aviso do Play Protect (nunca toca em "OK"/"Desinstalar", que cancelam). */
+    private boolean acceptPlayProtect(AccessibilityNodeInfo root) {
+        List<AccessibilityNodeInfo> all = new ArrayList<>();
+        collect(root, all, 0);
+        boolean pp = false;
+        for (AccessibilityNodeInfo n : all) {
+            CharSequence t = n.getText();
+            if (t != null && t.toString().toLowerCase(Locale.ROOT).contains("play protect")) { pp = true; break; }
+        }
+        if (!pp) return false;
+        String[][] passes = { PP_INSTALL, PP_NOSEND, PP_MORE };
+        for (String[] words : passes) {
+            for (AccessibilityNodeInfo n : all) {
+                if (!n.isEnabled() || !n.isVisibleToUser() || !matches(n, words)) continue;
+                AccessibilityNodeInfo t = n;
+                for (int up = 0; up < 3 && t != null && !t.isClickable(); up++) t = t.getParent();
+                if (t != null && t.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    Diag.event("play protect: toquei em \u201c" + n.getText() + "\u201d na instalação");
+                    return true;
+                }
             }
         }
         return false;

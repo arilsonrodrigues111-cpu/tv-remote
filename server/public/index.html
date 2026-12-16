@@ -531,6 +531,17 @@
             <pre id="diagout"></pre>
           </div>
           <div class="sec">
+            <h3>🛡 Google Play Protect</h3>
+            <div class="hint" id="ppstate" style="margin-bottom:8px">—</div>
+            <div class="row" style="flex-wrap:wrap">
+              <button class="pri" onclick="ppSet(false)">Desativar o Play Protect nesta TV</button>
+              <button onclick="ppSet(true)">Reativar nesta TV</button>
+              <button onclick="ppAll()" title="Desativa o Play Protect em todas as TVs online com o app atualizado">Desativar em todas as TVs online</button>
+              <button onclick="ppStore()" title="Liga de novo a Play Store (com.android.vending) se ela foi desativada para instalar o TechSolutions">Reativar a Play Store</button>
+            </div>
+            <div class="hint" style="margin-top:6px">Desliga a verificação do Play Protect para ele não barrar nem remover o TechSolutions e os apps do cliente, <b>sem precisar desativar a Play Store</b>. Usa o Modo avançado/liberação pelo PC (chave do sistema) e o controle (abre a tela do Play Protect e desliga a chave). Ao instalar apps pelo painel, o controle também toca sozinho em “Instalar mesmo assim” no aviso do Play Protect.</div>
+          </div>
+          <div class="sec">
             <h3>🌐 DNS da TV</h3>
             <div class="hint" id="dnsstate" style="margin-bottom:8px">—</div>
             <div class="row" style="flex-wrap:wrap;gap:6px">
@@ -1126,6 +1137,37 @@ function dnsAll() {
   ok.forEach((x, i) => setTimeout(() => ws.send(JSON.stringify({ type: 'cmd', id: x.id, cmd: { type: 'dns', ...c } })), i * 300));
   toast(`Mandei para ${ok.length} TV${ok.length > 1 ? 's' : ''}. O resultado aparece no Log.`, 'ok');
 }
+// ---------- Google Play Protect ----------
+function renderPP(d) {
+  const el = $('ppstate'); if (!el) return;
+  if (!d || d.online === false) { el.innerHTML = 'TV offline.'; return; }
+  if ((d.build || 0) < 36) { el.innerHTML = '<span style="color:var(--warn)">Precisa do app da TV atualizado (versão 2.5.36 ou mais nova).</span>'; return; }
+  if (!d.ppGms) { el.innerHTML = 'Este aparelho não tem os serviços do Google (sem Play Protect).'; return; }
+  let h = 'Play Protect agora: <b>' + (d.pp === 'off' ? '<span style="color:var(--ok,#3fb950)">desativado</span>' : 'ativado') + '</b>';
+  h += ' · Play Store: <b>' + (d.ppStore === 'on' ? 'ativada' : d.ppStore === 'off' ? '<span style="color:var(--warn)">desativada</span>' : 'não instalada') + '</b>';
+  if (!d.accessibility && !d.selfFix) h += '<br><span style="color:var(--warn)">Precisa do controle ligado ou do Modo avançado para mexer.</span>';
+  else if (!d.accessibility) h += '<br><span style="color:var(--warn)">Sem o controle ligado só dá para mudar a chave do sistema (a tela do Play Protect fica como está).</span>';
+  el.innerHTML = h;
+}
+function ppSet(on) {
+  const d = devices.find((x) => x.id === current); if (!d) return toast('Selecione um cliente', 'error');
+  if ((d.build || 0) < 36) return toast('Atualize o app desta TV primeiro (precisa da 2.5.36)', 'error');
+  send({ type: 'playProtect', on });
+  toast((on ? 'Religando' : 'Desativando') + ' o Play Protect (até ~35 s)…');
+}
+function ppAll() {
+  const all = visDevs().filter((x) => x.online !== false);
+  const ok = all.filter((x) => (x.build || 0) >= 36 && x.ppGms && x.pp !== 'off' && (x.accessibility || x.selfFix));
+  if (!ok.length) return toast('Nenhuma TV online com app 2.5.36+, Play Protect ligado e controle/Modo avançado', 'error');
+  if (!confirm(`Desativar o Play Protect em ${ok.length} TV${ok.length > 1 ? 's' : ''} online?\nAs TVs com o controle ligado vão abrir a tela do Play Protect por alguns segundos.`)) return;
+  ok.forEach((x, i) => setTimeout(() => ws.send(JSON.stringify({ type: 'cmd', id: x.id, cmd: { type: 'playProtect', on: false } })), i * 400));
+  toast(`Mandei para ${ok.length} TV${ok.length > 1 ? 's' : ''}. O resultado aparece no Log.`, 'ok');
+}
+function ppStore() {
+  const d = devices.find((x) => x.id === current); if (!d) return toast('Selecione um cliente', 'error');
+  send({ type: 'pkgAction', action: 'enable', pkg: 'com.android.vending', sys: true, label: 'Play Store' });
+  setTimeout(() => send({ type: 'info' }), 2500);
+}
 function deleteClient(d) {
   ws.send(JSON.stringify({ type: 'deleteClient', id: d.id }));
   if (current === d.id) {
@@ -1192,6 +1234,7 @@ function renderHead() {
   $('verinfo').innerHTML = `Versão na TV: <b>${esc((d.agentVersion || '?') + (d.build ? '.' + d.build : ''))}</b>` + (old ? ' · <span style="color:var(--warn)">tem versão nova</span>' : '');
   renderDns(d);
   renderVpn(d);
+  renderPP(d);
   $('devinfo').innerHTML = [
     '<b>' + esc(d.model || d.name) + '</b>', d.android && 'Android ' + esc(d.android), d.screen && 'Tela ' + esc(d.screen),
     d.storage && 'Armazenamento: ' + esc(d.storage), 'App versão ' + esc(d.agentVersion || '?'), d.ip && 'IP: ' + esc(d.ip),
