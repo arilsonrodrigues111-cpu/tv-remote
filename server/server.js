@@ -342,7 +342,7 @@ wss.on('connection', (ws, req) => {
     let m; try { m = JSON.parse(data); } catch { return; }
     if (m.type === 'watch') {
       if (ws.watching && agents.get(ws.watching)) { agents.get(ws.watching).watchers.delete(ws); updateStream(ws.watching); }
-      ws.watching = m.id || null; ws.paused = false;
+      ws.watching = m.id || null; ws.paused = !!m.paused; // painel entra sem imagem; só liga ao clicar em Ver tela
       const a = ws.watching && agents.get(ws.watching);
       if (a) { a.watchers.add(ws); updateStream(ws.watching); sendJson(a.ws, { type: 'hello' }); }
       broadcastDevices();
