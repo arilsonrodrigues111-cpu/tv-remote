@@ -50,6 +50,8 @@
   .clients h2 span { color:var(--mut); font-weight:500; font-size:12.5px; }
   .clients input { width:100%; }
   .seg { display:flex; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:3px; margin-top:8px; gap:3px; }
+  .seg.wrap { flex-wrap:wrap; }
+  .seg.wrap button { flex:1 1 22%; }
   .seg button { flex:1; border:0; background:none; padding:6px 4px; font-size:12.5px; color:var(--mut); border-radius:7px; }
   .seg button.on { background:var(--card2); color:var(--fg); box-shadow:0 1px 0 rgba(255,255,255,.04) inset; }
   .seg b { font-weight:700; margin-left:3px; }
@@ -328,11 +330,13 @@
     <div class="head">
       <h2>Clientes <span id="devcount"></span></h2>
       <input id="devq" placeholder="🔎  Buscar nº ou nome" oninput="devSearch()">
-      <div class="seg" id="devseg">
+      <div class="seg wrap" id="devseg">
         <button data-f="all" class="on">Todos<b id="cAll">0</b></button>
         <button data-f="on">Online<b id="cOn">0</b></button>
         <button data-f="off">Offline<b id="cOff">0</b></button>
         <button data-f="vpn" title="Clientes com a VPN por app ligada">VPN<b id="cVpn">0</b></button>
+        <button data-f="new" title="TVs com o app TechSolutions na versão mais nova">Atualizados<b id="cNew">0</b></button>
+        <button data-f="old" title="TVs com o app TechSolutions em versão antiga">Desatualizados<b id="cOld">0</b></button>
       </div>
     </div>
     <div id="devs"><div class="hint" style="padding:10px">Nenhum cliente ainda. Instale o app na TV: <b>suporte.arilsondev.com/agent.apk</b></div></div>
@@ -1191,6 +1195,17 @@ async function hideHashOf(w) {
 async function devSearch() { const v = $('devq').value; const h = await hideHashOf(v); if ($('devq').value === v) { qHash = h; renderDevices(); } }
 const isHidden = (d) => !!d.hideHash;
 const revealed = (d) => isHidden(d) && !!qHash && d.hideHash === qHash;
+// Build mais novo do app: o que vem junto com este painel ou o maior que alguma TV já mandou
+const APP_BUILD = 36;
+const latestBuild = () => Math.max(APP_BUILD, ...devices.map((d) => d.build || 0));
+const isOld = (d) => (d.build || 0) < latestBuild();
+function updateOldOnline() {
+  const ok = visDevs().filter((d) => d.online !== false && isOld(d));
+  if (!ok.length) return toast('Nenhuma TV desatualizada online agora', 'error');
+  if (!confirm(`Mandar atualizar o app em ${ok.length} TV${ok.length > 1 ? 's' : ''} desatualizada${ok.length > 1 ? 's' : ''} online?\nEm algumas TVs o Android pede para o cliente confirmar a instalação.`)) return;
+  ok.forEach((x, i) => setTimeout(() => ws.send(JSON.stringify({ type: 'cmd', id: x.id, cmd: { type: 'selfUpdate' } })), i * 500));
+  toast(`Mandei atualizar ${ok.length} TV${ok.length > 1 ? 's' : ''}. Acompanhe no Log.`, 'ok');
+}
 const visDevs = () => devices.filter((d) => !isHidden(d)); // listas e comandos "em todas" nunca incluem o escondido
 function renderDevices() {
   const el = $('devs'), q = ($('devq').value || '').toLowerCase().trim();
@@ -1199,22 +1214,28 @@ function renderDevices() {
   const nOn = vis.filter(isOn).length;
   $('cAll').textContent = vis.length; $('cOn').textContent = nOn; $('cOff').textContent = vis.length - nOn;
   $('cVpn').textContent = vis.filter((d) => d.vpnOn).length;
+  $('cNew').textContent = vis.filter((d) => !isOld(d)).length; $('cOld').textContent = vis.filter(isOld).length;
   $('devcount').textContent = '';
   const match = (d) => !q || pad4(d.num).includes(q) || String(d.num || '').includes(q) || (d.client || '').toLowerCase().includes(q) || (d.model || '').toLowerCase().includes(q);
   const secret = devices.filter(revealed);
   const list = secret.length ? secret : vis.filter(match);
   el.innerHTML = '';
   if (!vis.length && !secret.length) { el.innerHTML = '<div class="hint" style="padding:10px">Nenhum cliente ainda. Instale o app na TV: <b>suporte.arilsondev.com/agent.apk</b></div>'; renderHead(); return; }
-  const fl = devFilter === 'vpn' ? list.filter((d) => d.vpnOn) : list;
+  const fl = devFilter === 'vpn' ? list.filter((d) => d.vpnOn) : devFilter === 'new' ? list.filter((d) => !isOld(d)) : devFilter === 'old' ? list.filter(isOld) : list;
+  if (devFilter === 'new' || devFilter === 'old') {
+    const h = document.createElement('div'); h.className = 'hint'; h.style.padding = '6px 10px';
+    h.innerHTML = `Versão mais nova: <b>v2.5.${latestBuild()}</b>` + (devFilter === 'old' && fl.some(isOn) ? ' · <a href="#" style="color:var(--accent,#f97316)" onclick="updateOldOnline();return false">Atualizar as online</a>' : '');
+    el.appendChild(h);
+  }
   const on = fl.filter(isOn), off = fl.filter((d) => !isOn(d));
   const group = (title, arr) => {
     if (!arr.length) return;
-    if (devFilter === 'all' || devFilter === 'vpn') { const h = document.createElement('div'); h.className = 'grp'; h.textContent = `${title} (${arr.length})`; el.appendChild(h); }
+    if (devFilter !== 'on' && devFilter !== 'off') { const h = document.createElement('div'); h.className = 'grp'; h.textContent = `${title} (${arr.length})`; el.appendChild(h); }
     for (const d of arr) el.appendChild(devCard(d));
   };
   if (devFilter !== 'off') group('Online', on);
   if (devFilter !== 'on') group('Offline', off);
-  if (!el.children.length) el.innerHTML = `<div class="hint" style="padding:10px">${secret.length ? 'Nenhum aparelho escondido neste filtro (mude para Todos).' : q ? 'Nenhum cliente encontrado.' : devFilter === 'on' ? 'Nenhuma TV online agora.' : devFilter === 'vpn' ? 'Nenhum cliente com VPN ligada.' : 'Nenhuma TV offline.'}</div>`;
+  if (!el.querySelector('.dev')) el.innerHTML = `<div class="hint" style="padding:10px">${secret.length ? 'Nenhum aparelho escondido neste filtro (mude para Todos).' : q ? 'Nenhum cliente encontrado.' : devFilter === 'on' ? 'Nenhuma TV online agora.' : devFilter === 'vpn' ? 'Nenhum cliente com VPN ligada.' : devFilter === 'new' ? 'Nenhuma TV com o app atualizado.' : devFilter === 'old' ? 'Todas as TVs estão com o app atualizado ✓' : 'Nenhuma TV offline.'}</div>`;
   renderHead();
 }
 function permRow(ok, title, desc, btn, onclick) {
