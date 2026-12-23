@@ -22,6 +22,12 @@ services:
       - SECRET_FILE=/painel/vpn.json
       - WG_PORT=51820
     volumes: ["tv-vpn-data:/data", "tv-suporte-data:/painel:ro"]
+  tv-upnp: # abre a porta da VPN no roteador (UPnP); sem UPnP, criar a regra no roteador à mão
+    build: ./upnp
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      - WG_PORT=51820
 volumes:
   tv-suporte-data:
   tv-vpn-data:
