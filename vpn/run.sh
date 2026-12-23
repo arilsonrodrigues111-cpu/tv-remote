@@ -4,6 +4,15 @@ set -u
 SYNC_URL="${SYNC_URL:-https://suporte.arilsondev.com}"
 WG_PORT="${WG_PORT:-51820}"
 NET=10.77.0
+# No docker-compose.yml da raiz a senha vem do volume do painel (nada para copiar)
+SECRET_FILE="${SECRET_FILE:-}"
+if [ -z "${VPN_SECRET:-}" ] && [ -n "$SECRET_FILE" ]; then
+  for _ in $(seq 60); do
+    VPN_SECRET=$(sed -n 's/^ *"secret": *"\([^"]*\)".*/\1/p' "$SECRET_FILE" 2>/dev/null | head -1)
+    [ -n "$VPN_SECRET" ] && break
+    sleep 2
+  done
+fi
 [ -n "${VPN_SECRET:-}" ] || { echo "Falta VPN_SECRET (copie do painel: Mais > VPN)"; sleep 60; exit 1; }
 mkdir -p /data; umask 077
 [ -s /data/server.key ] || wg genkey > /data/server.key

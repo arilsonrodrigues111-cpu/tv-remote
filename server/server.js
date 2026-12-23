@@ -47,20 +47,43 @@ function saveClients() {
 const SEQ_FILE = path.join(DATA_DIR, 'seq.json');
 let lastNum = 0;
 try { lastNum = JSON.parse(fs.readFileSync(SEQ_FILE, 'utf8')).last || 0; } catch {}
-function clientFor(id) {
+// servidor novo sem dados: SEQ_MIN reserva os números que as TVs antigas ainda vão trazer de volta
+lastNum = Math.max(lastNum, parseInt(process.env.SEQ_MIN || '0', 10) || 0);
+/**
+ * Cliente da TV. Se o cadastro não existe aqui (servidor recriado), a TV devolve o número que já tinha;
+ * nome e apps da VPN vêm junto a partir do app 2.5.37 (restoreFrom).
+ */
+function clientFor(id, info) {
+  const old = info && Number.isInteger(info.clientNum) && info.clientNum > 0 && info.clientNum < 100000 ? info.clientNum : 0;
+  if (!clients[id] && old && !Object.values(clients).some((c) => c.num === old)) {
+    if (old > lastNum) { lastNum = old; try { fs.writeFileSync(SEQ_FILE, JSON.stringify({ last: lastNum })); } catch {} }
+    clients[id] = { num: old, name: '', notes: '', firstSeen: Date.now(), pending: true };
+    log('cliente recuperado da TV nº', old, id);
+  }
   if (!clients[id]) {
     const next = Math.max(lastNum, Object.values(clients).reduce((m, c) => Math.max(m, c.num || 0), 0)) + 1;
     lastNum = next; try { fs.writeFileSync(SEQ_FILE, JSON.stringify({ last: lastNum })); } catch {}
-    clients[id] = { num: next, name: '', notes: '', firstSeen: Date.now() };
+    clients[id] = { num: next, name: '', notes: '', firstSeen: Date.now(), ...(old ? { pending: true } : {}) }; // número repetido: ainda recupera o nome
     log('novo cliente nº', next, id);
   }
   return clients[id];
 }
 
+/** Cadastro recuperado (pending): completa com o que a TV guardou. Devolve true quando terminou. */
+function restoreFrom(id, info) {
+  const c = clients[id];
+  if (!c || !c.pending || typeof info.clientName !== 'string') return false; // app antigo não informa o nome
+  if (!c.name) c.name = info.clientName.slice(0, 80).trim();
+  delete c.pending;
+  if (info.vpnKeep && !vpn.known(id)) vpn.set(id, true, String(info.vpnKeep).split(','));
+  log('dados recuperados da TV nº', c.num, c.name);
+  return true;
+}
+
 // ---------- manutenção automática (1x por dia, quando a TV fica online) ----------
 // 1) desliga o Play Protect (app 2.5.36+, com controle ou Modo avançado); 2) atualiza o TechSolutions se estiver antigo.
 // APP_BUILD = build do agent.apk servido em /agent.apk — SUBIR a cada versão nova do app.
-const APP_BUILD = Number(process.env.APP_BUILD) || 36;
+const APP_BUILD = Number(process.env.APP_BUILD) || 37;
 const AUTO_FILE = path.join(DATA_DIR, 'auto.json');
 let auto = { on: true };
 try { auto = { ...auto, ...JSON.parse(fs.readFileSync(AUTO_FILE, 'utf8')) }; } catch {}
@@ -334,9 +357,11 @@ wss.on('connection', (ws, req) => {
     if (old && old.ws !== ws) try { old.ws.terminate(); } catch {}
     const a = { ws, info: { name: url.searchParams.get('name') || id, online: true, since: Date.now(), ip: req.headers['x-forwarded-for'] || req.socket.remoteAddress }, watchers };
     agents.set(id, a);
-    const c = clientFor(id); c.lastSeen = Date.now(); saveClients();
-    sendJson(ws, { type: 'assigned', num: c.num, client: c.name || '' });
-    log('agent on', id, a.info.name, 'cliente nº', c.num);
+    // TV sem cadastro só recebe número depois da 1ª info (pode ser cliente antigo trazendo o número de volta).
+    // "assigned" apaga o nome guardado na TV: nunca mandar enquanto o cadastro está pending.
+    const c = clients[id];
+    if (c) { c.lastSeen = Date.now(); saveClients(); if (!c.pending) sendJson(ws, { type: 'assigned', num: c.num, client: c.name || '' }); }
+    log('agent on', id, a.info.name, 'cliente nº', c ? c.num : '(aguardando info)');
     broadcastDevices();
     updateStream(id);
 
@@ -352,10 +377,12 @@ wss.on('connection', (ws, req) => {
       if (m.type === 'hb') { a.hb = true; return; } // "estou viva" (app 2.0+)
       if (m.type === 'info') {
         Object.assign(a.info, m.info || {});
-        const c = clientFor(id); c.lastSeen = Date.now();
+        const fresh = !clients[id];
+        const c = clientFor(id, a.info); c.lastSeen = Date.now();
+        if (restoreFrom(id, a.info) || (fresh && !c.pending)) sendJson(ws, { type: 'assigned', num: c.num, client: c.name || '' });
         for (const k of ['model', 'android', 'agentVersion']) if (a.info[k]) c[k] = a.info[k];
         // VPN: a TV diz qual config está usando; se não for a certa (IP do servidor mudou, apps trocados), manda de novo
-        if ((a.info.build || 0) >= 31) {
+        if ((a.info.build || 0) >= 31 && !c.pending) {
           const want = vpn.cmdFor(id);
           if ((a.info.vpnHash || '') !== want.hash) sendJson(ws, want);
         }
@@ -399,7 +426,8 @@ wss.on('connection', (ws, req) => {
       // palavra secreta: aparelho some da lista e só aparece digitando a palavra na busca ('' = visível)
       if (typeof m.secret === 'string') { const w = m.secret.trim().toLowerCase().slice(0, 60); if (w) c.hideHash = sha('tvr-hide:' + w); else delete c.hideHash; }
       saveClients(); broadcastDevices();
-      const a = agents.get(m.id); if (a) sendJson(a.ws, { type: 'assigned', num: c.num, client: c.name });
+      // pending: não manda agora, senão um nome vazio apagaria o que a TV guardou
+      const a = agents.get(m.id); if (a && (!c.pending || c.name)) sendJson(a.ws, { type: 'assigned', num: c.num, client: c.name });
     } else if (m.type === 'deleteClient') {
       // apaga o cliente da lista e bloqueia a TV (senão ela volta sozinha com número novo)
       const c = clients[m.id] || {};

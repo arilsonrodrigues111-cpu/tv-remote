@@ -1,0 +1,27 @@
+# Easypanel: um serviço "Compose" (fonte GitHub, caminho /) sobe o painel e a VPN juntos.
+# Domínio: serviço tv-suporte, porta 80. No roteador: UDP 51820 para este servidor.
+services:
+  tv-suporte:
+    build: ./server
+    restart: unless-stopped
+    environment:
+      - SEQ_MIN=40 # clientes novos começam no 0041; os antigos voltam com o número que a TV guardou
+    volumes: ["tv-suporte-data:/data"]
+  tv-vpn:
+    build: ./vpn
+    restart: unless-stopped
+    depends_on: [tv-suporte]
+    cap_add: [NET_ADMIN, SYS_MODULE]
+    devices: ["/dev/net/tun:/dev/net/tun"]
+    sysctls:
+      - net.ipv4.ip_forward=1
+      - net.ipv4.conf.all.src_valid_mark=1
+    ports: ["51820:51820/udp"]
+    environment:
+      - SYNC_URL=http://tv-suporte
+      - SECRET_FILE=/painel/vpn.json
+      - WG_PORT=51820
+    volumes: ["tv-vpn-data:/data", "tv-suporte-data:/painel:ro"]
+volumes:
+  tv-suporte-data:
+  tv-vpn-data:

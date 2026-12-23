@@ -8,3 +8,7 @@
 1. Instalar o APK (app Downloader: `dominio/app`).
 2. Abrir o app e ativar: Acessibilidade, Instalar apps desconhecidos, Ver a tela.
 3. Pronto: aparece no painel `https://dominio`.
+
+## Servidor novo (Easypanel)
+Serviço **Compose** com fonte neste repositório, caminho `/` (`docker-compose.yml` da raiz): sobe o painel (`tv-suporte`, porta 80) e a VPN (`tv-vpn`, UDP 51820) juntos, sem senha para copiar. O domínio aponta para `tv-suporte`, porta 80.
+Se os dados se perderem, as TVs devolvem o número do cliente ao conectar; nome e apps da VPN voltam quando o app chega na 2.5.37.

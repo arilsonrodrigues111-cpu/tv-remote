@@ -105,5 +105,5 @@ module.exports = function createVpn({ DATA_DIR, log }) {
   const secretOk = (s) => { const a = Buffer.from(String(s || '')), b = Buffer.from(SECRET); return a.length === b.length && crypto.timingSafeEqual(a, b); };
   function forget(id) { if (st.peers[id]) { delete st.peers[id]; save(); } }
 
-  return { set, cmdFor, infoFor, serverInfo, sync, secretOk, forget, hashOf, has: (id) => !!(st.peers[id] && st.peers[id].on) };
+  return { set, cmdFor, infoFor, serverInfo, sync, secretOk, forget, hashOf, has: (id) => !!(st.peers[id] && st.peers[id].on), known: (id) => !!st.peers[id] };
 };

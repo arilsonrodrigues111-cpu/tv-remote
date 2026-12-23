@@ -324,6 +324,7 @@ public class AgentService extends Service {
                     .put("canInstall", Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls())
                     .put("canFiles", canFiles(this))
                     .put("clientNum", Prefs.clientNum(this))
+                    .put("clientName", Prefs.clientName(this))
                     .put("screen", screenW + "x" + screenH)
                     .put("storage", storageInfo())
                     .put("adb", AdbShell.isReady() ? "ativo" : AdbShell.state)
