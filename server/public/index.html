@@ -375,7 +375,7 @@
         <div id="imebar">
           <div class="ih"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg><b>A TV está pedindo texto</b><span id="imehint"></span><button onclick="imeHide(true)" title="Esconder (o teclado da TV continua aberto)">✕</button></div>
           <input id="imein" autocomplete="off" spellcheck="false" placeholder="Digite aqui: cada tecla vai direto para a TV" onkeydown="imeKey(event)">
-          <div class="ik">Enter confirma · Backspace apaga · setas andam na TV · Esc fecha o teclado da TV · Ctrl+V cola</div>
+          <div class="ik">Enter confirma · Backspace apaga · setas andam na TV · Esc fecha o teclado da TV · Ctrl+V cola direto na TV</div>
         </div>
       </div>
 
@@ -412,7 +412,8 @@
             <div class="rtext">
               <input id="txt" placeholder="Digite o texto para a TV" autocomplete="off" onkeydown="txtKey(event)">
               <label class="live"><input type="checkbox" id="livetype" onchange="setLive(this.checked)"> Digitação direta (cada tecla vai na hora)</label>
-              <div class="kgrid g3">
+              <div class="kgrid g2">
+                <button class="k" onclick="pasteBtn()" title="Cola na TV o texto que você copiou (ou Ctrl+V)"><svg viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>Colar na TV</button>
                 <button class="k" onclick="sendText()" title="Escreve o texto no campo focado da TV"><svg viewBox="0 0 24 24"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>Enviar</button>
                 <button class="k" data-k="del" title="Apagar uma letra"><svg viewBox="0 0 24 24"><path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z"/><path d="m18 9-6 6M12 9l6 6"/></svg>Apagar</button>
                 <button class="k" data-k="enter" title="Enter / pesquisar"><svg viewBox="0 0 24 24"><path d="M9 10 4 15l5 5"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/></svg>Enter</button>
@@ -1885,12 +1886,14 @@ function protectApp(pkg, add) {
   toast(add ? 'Protegendo o app na TV…' : 'Removendo a proteção do app…');
 }
 // ===== teclado do computador quando a TV abre um campo de texto =====
-let imeDismissed = false, imeWasOpen = false;
+let imeDismissed = false, imeWasOpen = false, imeHintNow = '';
+function clearIme() { $('imein').value = ''; $('imein').resetLive(); }
 function onIme(m) {
   const bar = $('imebar');
   if (!m.open) { imeWasOpen = false; imeDismissed = false; bar.classList.remove('on'); return; }
-  if (!imeWasOpen) { imeDismissed = false; $('imein').value = ''; $('imein').resetLive(); }
-  imeWasOpen = true;
+  if (!imeWasOpen) imeDismissed = false;
+  if (!imeWasOpen || (m.hint || '') !== imeHintNow) clearIme(); // outro campo: começa do zero
+  imeWasOpen = true; imeHintNow = m.hint || '';
   if (imeDismissed) return;
   $('imehint').textContent = m.hint ? '· campo “' + m.hint + '”' : '';
   $('imein').placeholder = m.text ? 'Já escrito na TV: ' + m.text + '  (continue digitando)' : 'Digite aqui: cada tecla vai direto para a TV';
@@ -1904,7 +1907,7 @@ function imeKey(e) {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === 'Backspace') { if (!e.target.value) { e.preventDefault(); key('del'); } return; } // com texto: o "input" manda o apagar
   const map = { Enter: 'enter', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Escape: 'back' };
-  if (map[e.key]) { e.preventDefault(); key(map[e.key]); if (e.key === 'Escape') imeHide(false); }
+  if (map[e.key]) { e.preventDefault(); key(map[e.key]); if (e.key === 'Enter') clearIme(); if (e.key === 'Escape') imeHide(false); }
 }
 liveInput($('imein'), () => true);
 liveInput($('txt'), () => liveType);
@@ -1935,6 +1938,25 @@ function liveInput(el, active) {
 }
 function sendToast() { const t = $('toast').value.trim(); if (!t) { toast('Digite a mensagem primeiro'); return; } if (!current) { toast('Escolha uma TV primeiro', 'error'); return; } send({ type: 'toast', text: t }); $('toast').value = ''; toast('Enviando mensagem para a TV…'); }
 function sendText() { const t = $('txt').value; if (t) { send({ type: 'text', text: t }); $('txt').value = ''; } }
+/** Texto colado no painel vai direto para o campo aberto na TV. */
+function pasteToTv(t) {
+  t = (t || '').replace(/[\r\n]+$/, '');
+  if (!t) return toast('Não há texto copiado', 'error');
+  if (!current) return toast('Escolha uma TV primeiro', 'error');
+  send({ type: 'text', text: t });
+  toast('Colando na TV…');
+}
+async function pasteBtn() {
+  try { pasteToTv(await navigator.clipboard.readText()); }
+  catch { toast('O navegador não liberou a área de transferência. Use Ctrl+V', 'error'); }
+}
+window.addEventListener('paste', (e) => {
+  const t = e.target, field = t && /INPUT|TEXTAREA|SELECT/.test(t.tagName || '');
+  // nos outros campos do painel (busca, nome do cliente...) colar continua normal
+  if ((field && t.id !== 'txt' && t.id !== 'imein') || !current || $('clientModal').classList.contains('on')) return;
+  e.preventDefault();
+  pasteToTv(e.clipboardData && e.clipboardData.getData('text/plain'));
+});
 function setQuality() { if (!current) return; const [max, q, fps] = $('qual').value.split(',').map(Number); send({ type: 'quality', max, q, fps }); }
 function log(msg, level = '') {
   const d = document.createElement('div'); d.className = level; d.textContent = new Date().toLocaleTimeString() + ' ' + msg;
@@ -1977,6 +1999,13 @@ img.addEventListener('wheel', (e) => {
 window.addEventListener('keydown', (e) => {
   const t = e.target, tag = (t && t.tagName) || '';
   if (/INPUT|TEXTAREA|SELECT/.test(tag) || $('clientModal').classList.contains('on') || !current || e.ctrlKey || e.metaKey || e.altKey) return;
+  // TV com campo de texto aberto: digitar com o foco na imagem também escreve na TV
+  if (imeWasOpen) {
+    const letter = e.key.length === 1;
+    if (letter && $('imebar').classList.contains('on')) { $('imein').focus(); return; } // a letra cai na caixa e segue para a TV
+    if (letter) { e.preventDefault(); send({ type: 'text', text: e.key }); return; }
+    if (e.key === 'Backspace' || e.key === 'Enter') { e.preventDefault(); key(e.key === 'Enter' ? 'enter' : 'del'); if (e.key === 'Enter') clearIme(); return; }
+  }
   const map = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'ok', Escape: 'back', Backspace: 'back', h: 'home', H: 'home', ' ': 'playpause', '+': 'volup', '-': 'voldown', m: 'menu', M: 'menu' };
   if (map[e.key]) { e.preventDefault(); key(map[e.key]); }
 });

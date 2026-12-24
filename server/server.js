@@ -83,7 +83,7 @@ function restoreFrom(id, info) {
 // ---------- manutenção automática (1x por dia, quando a TV fica online) ----------
 // 1) desliga o Play Protect (app 2.5.36+, com controle ou Modo avançado); 2) atualiza o TechSolutions se estiver antigo.
 // APP_BUILD = build do agent.apk servido em /agent.apk — SUBIR a cada versão nova do app.
-const APP_BUILD = Number(process.env.APP_BUILD) || 37;
+const APP_BUILD = Number(process.env.APP_BUILD) || 38;
 const AUTO_FILE = path.join(DATA_DIR, 'auto.json');
 let auto = { on: true };
 try { auto = { ...auto, ...JSON.parse(fs.readFileSync(AUTO_FILE, 'utf8')) }; } catch {}
