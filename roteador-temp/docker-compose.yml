@@ -1,7 +1,0 @@
-# PROVISÓRIO: abre a página do roteador só para ALLOW_CIDR (IP de quem está configurando). Para sozinho em 1 h.
-services:
-  roteador:
-    build: .
-    restart: "no"
-    environment:
-      - ALLOW_CIDR=${ALLOW_CIDR}

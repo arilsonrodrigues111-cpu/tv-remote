@@ -22,13 +22,6 @@ services:
       - SECRET_FILE=/painel/vpn.json
       - WG_PORT=51820
     volumes: ["tv-vpn-data:/data", "tv-suporte-data:/painel:ro"]
-  tv-ip: # assume o IP da máquina antiga; apagar este serviço quando a regra do roteador apontar para o servidor novo
-    build: ./ip-antigo
-    restart: unless-stopped
-    network_mode: host
-    cap_add: [NET_ADMIN, NET_RAW]
-    environment:
-      - OLD_IP=192.168.3.115
 volumes:
   tv-suporte-data:
   tv-vpn-data:
