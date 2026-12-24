@@ -177,8 +177,8 @@ public class HomeActivity extends Activity {
         gear.setId(View.generateViewId());
         gear.setFocusable(true);
         gear.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { openSettings(); } });
-        // segurar OK na engrenagem = configurações simples (as de TV)
-        gear.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) { openSimpleSettings(); return true; } });
+        // segurar OK na engrenagem = a outra tela de configurações (a de celular)
+        gear.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) { openOtherSettings(); return true; } });
         gear.setOnFocusChangeListener(new View.OnFocusChangeListener() { public void onFocusChange(View v, boolean f) { v.invalidate(); } });
         top.addView(gear, new LinearLayout.LayoutParams(px(60), px(60)));
         clock = txt("", 40, Color.WHITE, false);
@@ -496,45 +496,46 @@ public class HomeActivity extends Activity {
         }
     }
 
-    /** Engrenagem: tenta as Configurações completas (com.android.settings, a "de celular" que os TV box
-     *  costumam ter além da de TV). Se o aparelho não tiver (Google TV, Fire TV etc.), abre a simples. */
-    private void openSettings() {
-        Intent full = fullSettingsIntent();
-        if (full != null) {
-            try { startActivity(full); return; } catch (Throwable ignored) {}
-        }
-        openSimpleSettings();
-    }
+    private static final String TV_SETTINGS = "com.android.tv.settings";
+    private static final String PHONE_SETTINGS = "com.android.settings";
 
-    private void openSimpleSettings() {
+    /** Engrenagem: abre as Configurações de TV (menu escuro na lateral, feito para o controle remoto).
+     *  Sem elas, abre as de celular (tela clara); por último, o que o Android escolher.
+     *  Não dá para confiar só no ACTION_SETTINGS: em box com as duas, a de celular costuma ter prioridade. */
+    private void openSettings() { openSettings(TV_SETTINGS, PHONE_SETTINGS); }
+
+    /** Segurar OK na engrenagem: a outra tela (a de celular), se existir. */
+    private void openOtherSettings() { openSettings(PHONE_SETTINGS, TV_SETTINGS); }
+
+    private void openSettings(String... pkgs) {
+        for (String p : pkgs) {
+            Intent i = settingsIntent(p);
+            if (i == null) continue;
+            try { startActivity(i); return; } catch (Throwable ignored) {}
+        }
         try { startActivity(new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
         catch (Throwable e) { android.widget.Toast.makeText(this, "Configurações indisponíveis", android.widget.Toast.LENGTH_SHORT).show(); }
     }
 
-    private static final String FULL_SETTINGS = "com.android.settings";
-
-    private Intent fullSettingsIntent() {
-        PackageManager pm = getPackageManager();
+    /** Tela principal do pacote de configurações, ou null se o aparelho não tiver (ou estiver bloqueada). */
+    private Intent settingsIntent(String pkg) {
+        Intent[] tries = {
+                new Intent(Settings.ACTION_SETTINGS).setPackage(pkg),
+                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg),
+                new Intent(Intent.ACTION_MAIN).setClassName(pkg, pkg + (pkg.equals(TV_SETTINGS) ? ".MainSettings" : ".Settings")),
+        };
         try {
-            // 1) a atividade de lançador do pacote completo (é a que aparece como 2ª engrenagem nos box)
-            Intent q = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(FULL_SETTINGS);
-            List<ResolveInfo> l = pm.queryIntentActivities(q, 0);
-            ActivityInfo ai = null;
-            if (l != null) for (ResolveInfo r : l) {
-                if (r.activityInfo != null && r.activityInfo.exported && r.activityInfo.enabled) { ai = r.activityInfo; break; }
+            for (Intent t : tries) {
+                List<ResolveInfo> l = getPackageManager().queryIntentActivities(t, 0);
+                if (l != null) for (ResolveInfo r : l) {
+                    ActivityInfo ai = r.activityInfo;
+                    if (ai == null || !ai.exported || !ai.enabled) continue;
+                    return new Intent(t.getAction()).setClassName(ai.packageName, ai.name)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                }
             }
-            // 2) sem ícone de lançador: tenta o Settings padrão do AOSP direto
-            if (ai == null) {
-                Intent d = new Intent(Intent.ACTION_MAIN).setClassName(FULL_SETTINGS, FULL_SETTINGS + ".Settings");
-                ResolveInfo r = pm.resolveActivity(d, 0);
-                if (r != null && r.activityInfo != null && r.activityInfo.exported && r.activityInfo.enabled
-                        && FULL_SETTINGS.equals(r.activityInfo.packageName)) ai = r.activityInfo;
-            }
-            if (ai == null) return null;
-            return new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                    .setClassName(ai.packageName, ai.name)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-        } catch (Throwable e) { return null; }
+        } catch (Throwable ignored) {}
+        return null;
     }
 
     // ---------------- mudar a ordem ----------------
