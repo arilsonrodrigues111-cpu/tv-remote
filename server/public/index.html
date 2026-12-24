@@ -375,7 +375,7 @@
         <div id="imebar">
           <div class="ih"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg><b>A TV está pedindo texto</b><span id="imehint"></span><button onclick="imeHide(true)" title="Esconder (o teclado da TV continua aberto)">✕</button></div>
           <input id="imein" autocomplete="off" spellcheck="false" placeholder="Digite aqui: cada tecla vai direto para a TV" onkeydown="imeKey(event)">
-          <div class="ik">Enter confirma · Backspace apaga · setas andam na TV · Esc fecha o teclado da TV · Ctrl+V cola</div>
+          <div class="ik">Enter confirma · Backspace apaga · setas andam na TV · Esc fecha o teclado da TV · Ctrl+V cola direto na TV</div>
         </div>
       </div>
 
@@ -412,7 +412,8 @@
             <div class="rtext">
               <input id="txt" placeholder="Digite o texto para a TV" autocomplete="off" onkeydown="txtKey(event)">
               <label class="live"><input type="checkbox" id="livetype" onchange="setLive(this.checked)"> Digitação direta (cada tecla vai na hora)</label>
-              <div class="kgrid g3">
+              <div class="kgrid g2">
+                <button class="k" onclick="pasteBtn()" title="Cola na TV o texto que você copiou (ou Ctrl+V)"><svg viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>Colar na TV</button>
                 <button class="k" onclick="sendText()" title="Escreve o texto no campo focado da TV"><svg viewBox="0 0 24 24"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>Enviar</button>
                 <button class="k" data-k="del" title="Apagar uma letra"><svg viewBox="0 0 24 24"><path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z"/><path d="m18 9-6 6M12 9l6 6"/></svg>Apagar</button>
                 <button class="k" data-k="enter" title="Enter / pesquisar"><svg viewBox="0 0 24 24"><path d="M9 10 4 15l5 5"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/></svg>Enter</button>
@@ -546,6 +547,16 @@
               <button onclick="ppStore(true)" title="Liga de novo a Play Store (com.android.vending) se ela foi desativada para instalar o TechSolutions">Reativar a Play Store</button>
             </div>
             <div class="hint" style="margin-top:6px">Desliga a verificação do Play Protect para ele não barrar nem remover o TechSolutions e os apps do cliente, <b>sem precisar desativar a Play Store</b>. Usa o Modo avançado/liberação pelo PC (chave do sistema) e o controle (abre a tela do Play Protect e desliga a chave). Ao instalar apps pelo painel, o controle também toca sozinho em “Instalar mesmo assim” no aviso do Play Protect.</div>
+          </div>
+          <div class="sec">
+            <h3>🧩 Serviços do Google</h3>
+            <div class="hint" id="googstate" style="margin-bottom:8px">—</div>
+            <div class="row" style="flex-wrap:wrap">
+              <button class="pri" onclick="googSet(false)">Desativar os serviços do Google</button>
+              <button onclick="googSet(true)">Reativar</button>
+              <button onclick="googCheck()">Verificar</button>
+            </div>
+            <div class="hint" style="margin-top:6px">Para liberar memória em box fraco: desliga de uma vez o Google Play Services, a Play Store, o Assistente, as recomendações e os outros serviços do Google. <b>Enquanto estiver desligado</b>, não funcionam a Play Store, o login com conta Google e o Transmitir (Chromecast), e apps que dependem deles (ex.: YouTube) podem falhar. Nada é apagado: Reativar liga de novo só o que foi desligado por aqui. Precisa do Modo avançado.</div>
           </div>
           <div class="sec">
             <h3>🌐 DNS da TV</h3>
@@ -682,6 +693,7 @@ function connect() {
     else if (m.type === 'allApps') { allApps = m.list || []; allMeta = { me: m.me, adb: m.adb }; if (appMode === 'all' || appMode === 'perf' || appMode === 'tv') renderApps(); }
     else if (m.type === 'ime') onIme(m);
     else if (m.type === 'shellOut' && /^: ts(perf|act);/.test(m.cmd || '')) onPerfShell(m);
+    else if (m.type === 'shellOut' && /^: tsgoog;/.test(m.cmd || '')) onGoogShell(m);
     else if (m.type === 'diag' || m.type === 'shellOut') {
       const o = $('diagout'); o.style.display = 'block';
       o.textContent = m.type === 'diag' ? m.text : `$ ${m.cmd}\n${m.out || '(sem saída)'}`;
@@ -1179,6 +1191,98 @@ function ppStore(on) {
   send({ type: 'pkgAction', action: on ? 'enable' : 'disable', pkg: 'com.android.vending', sys: true, label: 'Play Store' });
   setTimeout(() => send({ type: 'info' }), 2500);
 }
+// ---------- Serviços do Google: desativar/reativar todos de uma vez (pelo Modo avançado) ----------
+// Ficam de fora de propósito: WebView, instalador de pacotes, permissões, rede, teclado, voz e o launcher (sem eles a TV quebra).
+// O Play Services e o GSF vão por último, para os outros não os acordarem no meio.
+const GOOG_PKGS = ['com.google.android.tvrecommendations', 'com.google.android.katniss', 'com.google.android.googlequicksearchbox', 'com.google.android.play.games', 'com.google.android.videos', 'com.google.android.music',
+  'com.google.android.apps.mediashell', 'com.google.android.feedback', 'com.google.android.partnersetup', 'com.google.android.configupdater', 'com.google.android.onetimeinitializer', 'com.google.android.backuptransport',
+  'com.google.android.syncadapters.contacts', 'com.google.android.syncadapters.calendar', 'com.google.android.apps.restore', 'com.google.android.apps.turbo', 'com.google.android.gms.policy_sidecar_aps',
+  'com.android.vending', 'com.google.android.gsf.login', 'com.google.android.gms', 'com.google.android.gsf'];
+const GOOG_SAVED = '/data/local/tmp/ts_google.txt'; // o que foi desligado por aqui (para Reativar não ligar o que já estava desligado antes)
+const GOOG_STATUS = `: tsgoog; echo '##ON'; pm list packages -e; echo '##OFF'; pm list packages -d; echo '##SAVED'; cat ${GOOG_SAVED} 2>/dev/null; echo '##END'`;
+let goog = {}; // por TV: { on, off, saved, busy, want, plan, todo, n, fails }
+let googSeq = 0;
+function parseGoog(out) {
+  const sec = {}; let cur = null;
+  for (const l of out.split('\n')) { const mm = l.trim().match(/^##(\w+)/); if (mm) { cur = mm[1]; sec[cur] = []; } else if (cur && l.trim()) sec[cur].push(l.trim().replace(/^package:/, '')); }
+  if (!sec.END) return null;
+  const mine = (a) => GOOG_PKGS.filter((p) => (a || []).includes(p));
+  return { on: mine(sec.ON), off: mine(sec.OFF), saved: mine(sec.SAVED) };
+}
+/** O que mexer: desligar = tudo que está ligado; religar = só o que foi desligado por aqui (sem registro, tudo que está desligado). */
+function googPlan(r, on) { if (!on) return r.on; const s = r.off.filter((p) => r.saved.includes(p)); return s.length ? s : r.off; }
+function googStep(p, on) {
+  return on ? `: tsgoog; pm enable --user 0 ${p} 2>&1` : `: tsgoog; grep -qx ${p} ${GOOG_SAVED} 2>/dev/null || echo ${p} >> ${GOOG_SAVED}; pm disable-user --user 0 ${p} 2>&1`;
+}
+/** Um comando por vez: box lento leva segundos em cada um, e cada resposta tem limite de 25 s. */
+function googSend(id, cmd) {
+  const g = goog[id], seq = ++googSeq; g.cmd = cmd; g.seq = seq;
+  ws.send(JSON.stringify({ type: 'cmd', id, cmd: { type: 'shell', cmd } }));
+  setTimeout(() => {
+    if (g.seq !== seq || !g.cmd) return;
+    g.cmd = null; g.busy = false; g.on = null;
+    if (id === current) { toast('A TV parou de responder. Clique em Verificar para ver como ficou.', 'error'); renderGoog(curDev()); }
+  }, 32000);
+}
+function googReady() {
+  const d = curDev();
+  if (!d.id) toast('Selecione um cliente', 'error');
+  else if (d.online === false) toast('Esta TV está desligada ou sem internet', 'error');
+  else if (d.adb !== 'ativo') toast('Precisa do Modo avançado ativo nesta TV (aba Liberar)', 'error');
+  else if ((goog[d.id] || {}).cmd) toast('Já está em andamento nesta TV, aguarde', 'info');
+  else { if (!goog[d.id]) goog[d.id] = {}; return d; }
+  return null;
+}
+function googCheck() { const d = googReady(); if (!d) return; googSend(d.id, GOOG_STATUS); toast('Verificando os serviços do Google…'); }
+function googSet(on) {
+  const d = googReady(); if (!d) return;
+  if (!on && /^com\.google\./.test(d.home || '')) return toast('A tela inicial desta TV é a do Google e depende desses serviços. Ligue antes a tela inicial TechSolutions (Apps › Tela inicial).', 'error');
+  if (!on && !confirm('Desativar todos os serviços do Google nesta TV?\n\nA Play Store, o login com conta Google e o Transmitir param de funcionar, e apps que dependem deles (ex.: YouTube) podem falhar.\n\nNada é apagado: dá para voltar em “Reativar”.')) return;
+  const g = goog[d.id]; Object.assign(g, { busy: 'plan', want: on, plan: [], todo: [], fails: [] });
+  googSend(d.id, GOOG_STATUS); renderGoog(d);
+}
+function onGoogShell(m) {
+  const id = m.device || current, g = goog[id];
+  if (!g || m.cmd !== g.cmd) return; // resposta pedida por outro painel aberto
+  g.cmd = null;
+  const out = m.out || '', now = id === current;
+  if (m.cmd === GOOG_STATUS) {
+    const r = parseGoog(out);
+    if (!r && (g.tries = (g.tries || 0) + 1) < 4) { googSend(id, GOOG_STATUS); return; } // box travando: insiste antes de desistir
+    g.tries = 0;
+    if (!r) { g.busy = false; g.on = null; if (now) { toast('A TV demorou para responder. Tente de novo em um minuto.', 'error'); renderGoog(curDev()); } return; }
+    Object.assign(g, r);
+    if (g.busy === 'plan') {
+      g.plan = googPlan(r, g.want); g.todo = g.plan.slice();
+      if (!g.todo.length) { g.busy = false; if (now) toast(g.want ? 'Não há serviço do Google para reativar nesta TV' : 'Os serviços do Google já estão desativados nesta TV', 'ok'); }
+      else g.busy = 'run';
+    } else if (g.busy === 'check') {
+      g.busy = false;
+      const left = g.plan.filter((p) => (g.want ? r.off : r.on).includes(p));
+      if (g.want && !left.length) googSend(id, `: tsgoog; rm -f ${GOOG_SAVED}`);
+      if (now) {
+        toast(left.length ? `Google: ${left.length} serviço(s) não ${g.want ? 'voltaram' : 'desligaram'} (${(g.fails[0] || left[0]).slice(0, 140)})`
+          : g.want ? 'Serviços do Google reativados' : 'Serviços do Google desativados. Reinicie a TV para liberar toda a memória.', left.length ? 'error' : 'ok');
+        send({ type: 'info' });
+      }
+    }
+  } else if (g.busy === 'run' && !/new state/i.test(out)) g.fails.push(out.trim() || 'sem resposta');
+  if (g.busy === 'run') {
+    const p = g.todo.shift();
+    if (p) googSend(id, googStep(p, g.want)); else { g.busy = 'check'; googSend(id, GOOG_STATUS); }
+  }
+  if (now) renderGoog(curDev());
+}
+function renderGoog(d) {
+  const el = $('googstate'); if (!el) return;
+  if (!d || !d.id || d.online === false) { el.innerHTML = 'TV offline.'; return; }
+  if (d.adb !== 'ativo') { el.innerHTML = '<span style="color:var(--warn)">Precisa do Modo avançado ativo nesta TV (aba Liberar).</span>'; return; }
+  const g = goog[d.id];
+  if (g && g.busy) { el.textContent = (g.want ? 'Reativando' : 'Desativando') + ' na TV… ' + (g.plan.length ? `${g.plan.length - g.todo.length} de ${g.plan.length}` : 'verificando') + '. Deixe esta página aberta até terminar.'; return; }
+  if (!g || !g.on) { el.textContent = 'Clique em Verificar para ver a situação nesta TV.'; return; }
+  if (!g.on.length && !g.off.length) { el.textContent = 'Esta TV não tem os serviços do Google.'; return; }
+  el.innerHTML = `Agora: <b>${g.on.length}</b> ligado${g.on.length === 1 ? '' : 's'} · <b>${g.off.length}</b> desligado${g.off.length === 1 ? '' : 's'} · Play Services: <b>${g.on.includes('com.google.android.gms') ? 'ligado' : '<span style="color:var(--ok,#3fb950)">desligado</span>'}</b>`;
+}
 function deleteClient(d) {
   ws.send(JSON.stringify({ type: 'deleteClient', id: d.id }));
   if (current === d.id) {
@@ -1266,6 +1370,7 @@ function renderHead() {
   renderDns(d);
   renderVpn(d);
   renderPP(d);
+  renderGoog(d);
   $('devinfo').innerHTML = [
     '<b>' + esc(d.model || d.name) + '</b>', d.android && 'Android ' + esc(d.android), d.screen && 'Tela ' + esc(d.screen),
     d.storage && 'Armazenamento: ' + esc(d.storage), 'App versão ' + esc(d.agentVersion || '?'), d.ip && 'IP: ' + esc(d.ip),
@@ -1531,14 +1636,17 @@ function renderHome() {
 let perfAt = 0;
 const PERF_SCRIPT = [
   ": tsperf;",
-  "echo '##PROPS'; getprop ro.product.model; getprop ro.hardware; getprop ro.board.platform; getprop ro.build.version.release; getprop ro.build.version.sdk; nproc; cat /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq 2>/dev/null || echo 0;",
+  "echo '##PROPS'; getprop ro.product.model; getprop ro.hardware; getprop ro.board.platform; getprop ro.build.version.release; getprop ro.build.version.sdk; nproc 2>/dev/null || grep -c ^processor /proc/cpuinfo; cat /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq 2>/dev/null || echo 0;",
   "echo '##TEMP'; for z in /sys/class/thermal/thermal_zone*; do echo \"$(cat $z/type 2>/dev/null) $(cat $z/temp 2>/dev/null)\"; done | head -4;",
-  "echo '##MEMINFO'; grep -E 'MemTotal|MemAvailable|SwapTotal|SwapFree' /proc/meminfo;",
+  "echo '##MEMINFO'; cat /proc/meminfo;",
+  // páginas que o kernel administra de verdade: box falsificado mente no MemTotal, mas não aqui
+  "echo '##ZONE'; grep -E 'pages free|managed' /proc/zoneinfo 2>/dev/null;",
   "echo '##ANIM'; for k in window_animation_scale transition_animation_scale animator_duration_scale; do echo \"$k=$(settings get global $k)\"; done;",
   "echo '##HOME'; cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null | tail -1;",
   "echo '##CPU1'; head -1 /proc/stat; sleep 2; echo '##CPU2'; head -1 /proc/stat;",
-  "echo '##PSS'; dumpsys meminfo > /data/local/tmp/ts_mi.txt 2>&1; awk '/Total (PSS|RSS) by process/{f=1;next} f&&/^ *$/{exit} f' /data/local/tmp/ts_mi.txt | head -30; echo '##RAM'; grep -E 'Total RAM|Free RAM|Used RAM|Lost RAM' /data/local/tmp/ts_mi.txt; rm -f /data/local/tmp/ts_mi.txt;",
+  "echo '##PSS'; dumpsys meminfo > /data/local/tmp/ts_mi.txt 2>&1; sed -n -E '/Total (PSS|RSS) by process/,/^ *$/p' /data/local/tmp/ts_mi.txt | head -31; echo '##RAM'; grep -E 'Total RAM|Free RAM|Used RAM|Lost RAM' /data/local/tmp/ts_mi.txt; rm -f /data/local/tmp/ts_mi.txt;",
   "echo '##TOP'; top -b -n 2 -d 1 -m 10 -s 3 -o PID,USER,%CPU,RES,NAME 2>/dev/null | tail -10;",
+  "echo '##TOPOLD'; [ $(getprop ro.build.version.sdk) -lt 26 ] && top -n 1 -m 10 -s cpu 2>/dev/null | tail -11;",
   "echo '##END'"
 ].join(' ');
 function measurePerf() {
@@ -1569,8 +1677,9 @@ function parsePerf(out) {
   const r = { model: P[0] || '', hw: P[1] || '', plat: P[2] || '', release: P[3] || '', sdk: parseInt(P[4]) || 0, cores: parseInt(P[5]) || 0, maxf: parseInt(P[6]) || 0, ok: !!sec.END };
   r.chip = chipName(r.hw, r.plat);
   r.temps = (sec.TEMP || []).map((l) => { const [t, v] = l.trim().split(/\s+/); let n = parseFloat(v); if (n > 1000) n /= 1000; return { t, v: n }; }).filter((x) => x.v > 0 && x.v < 150);
-  const mi = {}; for (const l of sec.MEMINFO || []) { const mm = l.match(/(\w+):\s+(\d+)/); if (mm) mi[mm[1]] = +mm[2]; }
+  const mi = {}; for (const l of sec.MEMINFO || []) { const mm = l.match(/^([\w()]+):\s+(\d+)/); if (mm) mi[mm[1]] = +mm[2]; }
   r.mem = mi;
+  r.real = realMem(mi, sec.ZONE || []);
   r.anim = {}; for (const l of sec.ANIM || []) { const [k, v] = l.split('='); r.anim[k] = v; }
   r.home = ((sec.HOME || []).join('').trim().split('/')[0]) || '';
   const cpu = (l) => { const n = (l || '').trim().split(/\s+/).slice(1).map(Number); const idle = (n[3] || 0) + (n[4] || 0); const tot = n.reduce((a, b) => a + b, 0); return { idle, tot }; };
@@ -1581,7 +1690,22 @@ function parsePerf(out) {
   r.ram = {}; for (const l of sec.RAM || []) { const mm = l.match(/(Total|Free|Used|Lost) RAM:\s+([\d,]+)K/); if (mm) r.ram[mm[1]] = +mm[2].replace(/,/g, ''); }
   r.top = [];
   for (const l of sec.TOP || []) { const mm = l.trim().match(/^(\d+)\s+(\S+)\s+([\d.]+)\s+(\S+)\s+(.+)$/); if (mm && mm[5] !== 'top' && mm[5] !== 'tail' && mm[5] !== 'sh') r.top.push({ pid: +mm[1], user: mm[2], cpu: +mm[3], res: mm[4], name: mm[5] }); }
+  // top antigo (Android 7 ou menos): o CPU% é do total; converte para "por núcleo" como no novo
+  for (const l of sec.TOPOLD || []) { const mm = l.trim().match(/^(\d+)\s+(\S+)\s+\S+\s+-?\d+\s+(\d+)%\s+\S\s+\d+\s+\d+K\s+(\d+K)\s+(?:(?:fg|bg|ta|un|unk)\s+)?(\S+)/); if (mm && +mm[3] > 0 && !/^(top|tail|sh)$/.test(mm[5])) r.top.push({ pid: +mm[1], user: mm[2], cpu: +mm[3] * (r.cores || 1), res: mm[4], name: mm[5] }); }
   return r;
+}
+/** Memória real (KB). Box falsificado infla MemTotal/MemFree/Cached; as páginas do kernel (zoneinfo) e Active/Inactive(file) continuam certas. */
+function realMem(mi, zone) {
+  let managed = 0, free = 0;
+  for (const l of zone) { let mm = l.match(/managed\s+(\d+)/); if (mm) managed += +mm[1] * 4; mm = l.match(/pages free\s+(\d+)/); if (mm) free += +mm[1] * 4; }
+  if (!managed && mi.HighTotal) { managed = mi.HighTotal + (mi.LowTotal || 0); free = (mi.HighFree || 0) + (mi.LowFree || 0); }
+  const fake = managed > 0 && mi.MemTotal > managed * 1.3;
+  const cache = (mi['Active(file)'] || 0) + (mi['Inactive(file)'] || 0) + (mi.SReclaimable || 0);
+  // kernel antigo (antes do 3.14) não tem MemAvailable: estima por livre + cache que dá para soltar
+  let avail = null;
+  if (!fake && mi.MemAvailable != null) avail = mi.MemAvailable;
+  else if (fake || mi.MemFree != null) avail = (fake ? free : mi.MemFree) + cache;
+  return { fake, total: fake ? managed : 0, avail };
 }
 const fmtMB = (kb) => kb >= 1048576 ? (kb / 1048576).toFixed(1).replace('.', ',') + ' GB' : Math.round(kb / 1024) + ' MB';
 function pkgInfo(name) {
@@ -1596,12 +1720,12 @@ function renderPerf() {
   if (perf && perf.noanswer) { el.innerHTML = '<div class="warnbox">A TV não respondeu a medição. <button onclick="perf=null;measurePerf()">Tentar de novo</button></div>'; return; }
   if (!perf) { el.innerHTML = '<span class="hint">Medindo a TV (memória, processador, temperatura)… leva uns 10 segundos.</span>'; return; }
   const r = perf, mi = r.mem;
-  const total = r.ram.Total || mi.MemTotal || 0, avail = mi.MemAvailable || 0, used = Math.max(0, total - avail);
+  const said = r.ram.Total || mi.MemTotal || 0, total = r.real.total || said, avail = Math.min(total, r.real.avail || 0), used = Math.max(0, total - avail);
   const pct = total ? Math.round(100 * used / total) : 0;
   const hot = r.temps.length ? Math.max(...r.temps.map((t) => t.v)) : null;
   const realVer = SDK_VER[r.sdk] || ('SDK ' + r.sdk);
   const fakeVer = r.release && SDK_VER[r.sdk] && parseFloat(r.release) !== parseFloat(SDK_VER[r.sdk]);
-  const lostPct = total && r.ram.Lost ? r.ram.Lost / total : 0;
+  const lostPct = !r.real.fake && total && r.ram.Lost ? r.ram.Lost / total : 0;
   const head = document.createElement('div'); head.className = 'sec';
   head.innerHTML = `<h3>⚡ Situação agora <button style="margin-left:auto;padding:3px 9px;font-size:11.5px" onclick="measurePerf()">Medir de novo</button></h3>
     <div class="hint">${esc(r.model)} · ${esc(r.chip)} · ${r.cores || '?'} núcleos${r.maxf ? ' até ' + (r.maxf / 1e6).toFixed(2).replace('.', ',') + ' GHz' : ''} · Android ${esc(realVer)}${fakeVer ? ' (o sistema diz ' + esc(r.release) + ')' : ''}</div>
@@ -1638,6 +1762,7 @@ function renderPerf() {
     tips.unshift(['bad', `<b>${esc(i.label)}</b> está puxando <b>${Math.round(hog.cpu)}%</b> do processador agora (${hog.cpu >= 100 ? 'quase ' + cores + ' de ' + (r.cores || 4) + ' núcleos' : 'boa parte de um núcleo'})${i.pkg === 'com.android.vending' ? '. A Play Store faz isso quando atualiza ou verifica apps por trás; enquanto isso o box fica lento. Desligar a atualização automática na Play Store (Configurações › Atualizar apps automaticamente › Não) resolve de vez' : ''}.`, i.a ? `<button onclick="perfAct('am force-stop ${i.pkg}','Parando ${l}')">Parar ${l} agora</button>` : '']); }
   if (hot != null && hot >= 65) tips.push([hot >= 75 ? 'bad' : '', `Está quente: <b>${Math.round(hot)} °C</b>${r.cpuNow != null && r.cpuNow < 30 ? ' mesmo quase parado' : ''}. Quente demais o chip reduz a velocidade sozinho e o box trava. Deixe em lugar ventilado, fora de cima do receptor/TV e longe de rack fechado.`, '']);
   if (lostPct > 0.3) tips.push(['', `O sistema diz ter ${fmtMB(total)} de memória, mas ${fmtMB(r.ram.Lost)} não aparecem em lugar nenhum (reservados para vídeo ou memória informada a mais pela fábrica, comum nesses box). Na prática sobra bem menos para os apps, então vale aliviar o que der.`, '']);
+  if (r.real.fake) tips.push(['bad', `O box diz ter <b>${fmtMB(said)}</b> de memória, mas o número é falso: de verdade são <b>${fmtMB(total)}</b>. Os valores acima já são os reais.`, '']);
   if (fakeVer) tips.push(['', `O box diz ser Android ${esc(r.release)}, mas por dentro é Android ${esc(realVer)} (versão falsificada na fábrica).`, '']);
   const seen = new Set(hog ? [pkgInfo(hog.name).pkg] : []);
   const bg = r.procs.filter((p) => { const i = pkgInfo(p.name); if (seen.has(i.pkg)) return false; seen.add(i.pkg); return !p.act && i.a && i.a.launch && p.name !== r.home && i.pkg !== allMeta.me && !/^com\.google\.android\.gms/.test(i.pkg) && p.kb > 20 * 1024; }).slice(0, 3);
@@ -1761,12 +1886,14 @@ function protectApp(pkg, add) {
   toast(add ? 'Protegendo o app na TV…' : 'Removendo a proteção do app…');
 }
 // ===== teclado do computador quando a TV abre um campo de texto =====
-let imeDismissed = false, imeWasOpen = false;
+let imeDismissed = false, imeWasOpen = false, imeHintNow = '';
+function clearIme() { $('imein').value = ''; $('imein').resetLive(); }
 function onIme(m) {
   const bar = $('imebar');
   if (!m.open) { imeWasOpen = false; imeDismissed = false; bar.classList.remove('on'); return; }
-  if (!imeWasOpen) { imeDismissed = false; $('imein').value = ''; $('imein').resetLive(); }
-  imeWasOpen = true;
+  if (!imeWasOpen) imeDismissed = false;
+  if (!imeWasOpen || (m.hint || '') !== imeHintNow) clearIme(); // outro campo: começa do zero
+  imeWasOpen = true; imeHintNow = m.hint || '';
   if (imeDismissed) return;
   $('imehint').textContent = m.hint ? '· campo “' + m.hint + '”' : '';
   $('imein').placeholder = m.text ? 'Já escrito na TV: ' + m.text + '  (continue digitando)' : 'Digite aqui: cada tecla vai direto para a TV';
@@ -1780,7 +1907,7 @@ function imeKey(e) {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === 'Backspace') { if (!e.target.value) { e.preventDefault(); key('del'); } return; } // com texto: o "input" manda o apagar
   const map = { Enter: 'enter', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Escape: 'back' };
-  if (map[e.key]) { e.preventDefault(); key(map[e.key]); if (e.key === 'Escape') imeHide(false); }
+  if (map[e.key]) { e.preventDefault(); key(map[e.key]); if (e.key === 'Enter') clearIme(); if (e.key === 'Escape') imeHide(false); }
 }
 liveInput($('imein'), () => true);
 liveInput($('txt'), () => liveType);
@@ -1811,6 +1938,25 @@ function liveInput(el, active) {
 }
 function sendToast() { const t = $('toast').value.trim(); if (!t) { toast('Digite a mensagem primeiro'); return; } if (!current) { toast('Escolha uma TV primeiro', 'error'); return; } send({ type: 'toast', text: t }); $('toast').value = ''; toast('Enviando mensagem para a TV…'); }
 function sendText() { const t = $('txt').value; if (t) { send({ type: 'text', text: t }); $('txt').value = ''; } }
+/** Texto colado no painel vai direto para o campo aberto na TV. */
+function pasteToTv(t) {
+  t = (t || '').replace(/[\r\n]+$/, '');
+  if (!t) return toast('Não há texto copiado', 'error');
+  if (!current) return toast('Escolha uma TV primeiro', 'error');
+  send({ type: 'text', text: t });
+  toast('Colando na TV…');
+}
+async function pasteBtn() {
+  try { pasteToTv(await navigator.clipboard.readText()); }
+  catch { toast('O navegador não liberou a área de transferência. Use Ctrl+V', 'error'); }
+}
+window.addEventListener('paste', (e) => {
+  const t = e.target, field = t && /INPUT|TEXTAREA|SELECT/.test(t.tagName || '');
+  // nos outros campos do painel (busca, nome do cliente...) colar continua normal
+  if ((field && t.id !== 'txt' && t.id !== 'imein') || !current || $('clientModal').classList.contains('on')) return;
+  e.preventDefault();
+  pasteToTv(e.clipboardData && e.clipboardData.getData('text/plain'));
+});
 function setQuality() { if (!current) return; const [max, q, fps] = $('qual').value.split(',').map(Number); send({ type: 'quality', max, q, fps }); }
 function log(msg, level = '') {
   const d = document.createElement('div'); d.className = level; d.textContent = new Date().toLocaleTimeString() + ' ' + msg;
@@ -1853,6 +1999,13 @@ img.addEventListener('wheel', (e) => {
 window.addEventListener('keydown', (e) => {
   const t = e.target, tag = (t && t.tagName) || '';
   if (/INPUT|TEXTAREA|SELECT/.test(tag) || $('clientModal').classList.contains('on') || !current || e.ctrlKey || e.metaKey || e.altKey) return;
+  // TV com campo de texto aberto: digitar com o foco na imagem também escreve na TV
+  if (imeWasOpen) {
+    const letter = e.key.length === 1;
+    if (letter && $('imebar').classList.contains('on')) { $('imein').focus(); return; } // a letra cai na caixa e segue para a TV
+    if (letter) { e.preventDefault(); send({ type: 'text', text: e.key }); return; }
+    if (e.key === 'Backspace' || e.key === 'Enter') { e.preventDefault(); key(e.key === 'Enter' ? 'enter' : 'del'); if (e.key === 'Enter') clearIme(); return; }
+  }
   const map = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'ok', Escape: 'back', Backspace: 'back', h: 'home', H: 'home', ' ': 'playpause', '+': 'volup', '-': 'voldown', m: 'menu', M: 'menu' };
   if (map[e.key]) { e.preventDefault(); key(map[e.key]); }
 });

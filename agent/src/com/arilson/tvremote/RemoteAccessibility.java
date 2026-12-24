@@ -797,18 +797,68 @@ public class RemoteAccessibility extends AccessibilityService {
         return b.toString().toLowerCase(Locale.ROOT);
     }
 
-    /** Apaga a última letra do campo de texto focado. */
-    boolean deleteChar() {
+    // ---------- digitação ----------
+    // Em campo de senha o Android só devolve bolinhas (ou nada): guarda aqui o que o painel já digitou nele.
+    private AccessibilityNodeInfo pwdNode;
+    private String pwdText = "";
+
+    private AccessibilityNodeInfo textField() {
         AccessibilityNodeInfo f = findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
         if (f == null || !f.isEditable()) f = firstEditable(getRootInActiveWindow(), 0);
-        if (f == null) return false;
-        CharSequence cur = f.getText();
-        String hint = android.os.Build.VERSION.SDK_INT >= 26 && f.getHintText() != null ? f.getHintText().toString() : null;
-        String base = (cur == null || cur.toString().equals(hint)) ? "" : cur.toString();
-        if (base.isEmpty()) return true;
+        if (f != null) f.refresh(); // sem isso, digitando rápido, vem o texto antigo do cache
+        return f;
+    }
+    /** O que já está escrito no campo (sem a dica). null = não dá para saber (senha digitada na própria TV). */
+    private String written(AccessibilityNodeInfo f) {
+        String cur = f.getText() == null ? "" : f.getText().toString();
+        if (android.os.Build.VERSION.SDK_INT >= 26 && (f.isShowingHintText() || (f.getHintText() != null && cur.equals(f.getHintText().toString())))) cur = "";
+        if (!f.isPassword()) return cur;
+        boolean known = f.equals(pwdNode);
+        if (android.os.Build.VERSION.SDK_INT < 26) return known ? pwdText : null;
+        if (cur.isEmpty()) return "";
+        if (known && pwdText.length() == cur.length()) return pwdText;
+        return cur.matches("[\\u2022\\u00b7\\u25cf*]+") ? null : cur;
+    }
+    private boolean write(AccessibilityNodeInfo f, String text) {
         Bundle b = new Bundle();
-        b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, base.substring(0, base.length() - 1));
-        return f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b);
+        b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+        if (!f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b)) return false;
+        if (f.isPassword()) { pwdNode = f; pwdText = text; }
+        return true;
+    }
+
+    /** Escreve no campo de texto da TV, depois do que já está lá. */
+    boolean setText(String text) {
+        AccessibilityNodeInfo f = textField();
+        if (f == null) return false;
+        String cur = written(f);
+        // Android 7: o campo vazio devolve a dica como se fosse texto, então colar é o jeito certo de não misturar os dois
+        if (cur == null || (android.os.Build.VERSION.SDK_INT < 26 && !f.isPassword())) {
+            AgentService.clip(this, text);
+            if (f.performAction(AccessibilityNodeInfo.ACTION_PASTE)) return true;
+            if (AdbShell.isReady()) return false; // quem chamou digita pelo Modo avançado
+            return write(f, (cur == null ? "" : cur) + text);
+        }
+        if (write(f, cur + text)) return true;
+        AgentService.clip(this, text);
+        return f.performAction(AccessibilityNodeInfo.ACTION_PASTE);
+    }
+
+    /** Apaga a última letra do campo de texto focado. */
+    boolean deleteChar() {
+        AccessibilityNodeInfo f = textField();
+        if (f == null) return false;
+        String cur = written(f);
+        if (cur == null) return false;
+        if (cur.isEmpty()) return true;
+        if (android.os.Build.VERSION.SDK_INT < 26 && !f.isPassword()) {
+            // se for só a dica, a seleção falha e nada é apagado
+            Bundle b = new Bundle();
+            b.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cur.length() - 1);
+            b.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cur.length());
+            return f.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, b) && f.performAction(AccessibilityNodeInfo.ACTION_CUT);
+        }
+        return write(f, cur.substring(0, cur.offsetByCodePoints(cur.length(), -1)));
     }
     /** "Enter"/pesquisar do teclado no campo focado (Android 11+). */
     boolean imeEnter() {
@@ -851,20 +901,6 @@ public class RemoteAccessibility extends AccessibilityService {
     }
     boolean global(int action) { return performGlobalAction(action); }
 
-    boolean setText(String text) {
-        AccessibilityNodeInfo f = findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
-        if (f == null || !f.isEditable()) {
-            AccessibilityNodeInfo root = getRootInActiveWindow();
-            f = firstEditable(root, 0);
-        }
-        if (f == null) return false;
-        CharSequence cur = f.getText();
-        String hint = f.getHintText() != null ? f.getHintText().toString() : null;
-        String base = (cur == null || cur.toString().equals(hint)) ? "" : cur.toString();
-        Bundle b = new Bundle();
-        b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, base + text);
-        return f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b);
-    }
     private AccessibilityNodeInfo firstEditable(AccessibilityNodeInfo n, int d) {
         if (n == null || d > 40) return null;
         if (n.isEditable() && n.isVisibleToUser()) return n;

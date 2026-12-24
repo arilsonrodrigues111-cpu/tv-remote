@@ -324,6 +324,7 @@ public class AgentService extends Service {
                     .put("canInstall", Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls())
                     .put("canFiles", canFiles(this))
                     .put("clientNum", Prefs.clientNum(this))
+                    .put("clientName", Prefs.clientName(this))
                     .put("screen", screenW + "x" + screenH)
                     .put("storage", storageInfo())
                     .put("adb", AdbShell.isReady() ? "ativo" : AdbShell.state)
@@ -362,6 +363,7 @@ public class AgentService extends Service {
             case "quality":
                 maxSize = m.optInt("max", 960); quality = m.optInt("q", 60); fps = Math.max(1, m.optInt("fps", 10));
                 if (vdisplay != null) { releaseDisplay(); ensureDisplay(); }
+                if (RemoteAccessibility.imeOpen) imeChanged(); // painel acabou de entrar e já há um campo aberto
                 return;
             case "info": sendInfo(); return;
             case "protect": {
@@ -474,6 +476,8 @@ public class AgentService extends Service {
                     status("error", "Não dá para religar sozinho sem o Modo avançado. Peça para desligar e ligar a chave TechSolutions em Acessibilidade.");
                 return;
         }
+        // apagar vai pelo mesmo caminho das letras (a tecla por ADB demora e chegaria fora de ordem)
+        if ("key".equals(type) && "del".equals(m.getString("key")) && acc != null && acc.deleteChar()) return;
         if ("key".equals(type) && adbKey(m.getString("key"))) return;
         if ("text".equals(type) && acc == null && AdbShell.isReady()) { adbText(m.getString("text")); return; }
         // Tela de bloqueio: a Acessibilidade é barrada pelo Android no keyguard; com Modo avançado, manda o gesto por ADB.
@@ -501,7 +505,7 @@ public class AgentService extends Service {
             case "text":
                 if (!acc.setText(m.getString("text"))) {
                     if (AdbShell.isReady()) adbText(m.getString("text"));
-                    else status("error", "Nenhum campo de texto focado");
+                    else status("error", "Nenhum campo de texto aberto na TV: clique no campo e tente de novo");
                 }
                 break;
             case "key": key(acc, m.getString("key")); break;
@@ -677,13 +681,26 @@ public class AgentService extends Service {
     }
 
     private void adbText(String t) {
-        StringBuilder b = new StringBuilder();
-        for (char c : t.toCharArray()) {
-            if (c == ' ') b.append("%s");
-            else if (c == '\'') b.append("'\\''");
-            else b.append(c);
+        t = t.replaceAll("[\\r\\n\\t]+", " ");
+        // "input text" só aceita letras sem acento: o resto vai pela área de transferência + tecla Colar
+        if (!t.matches("[ -~]*")) { clip(this, t); AdbShell.get(this).run("input keyevent 279"); return; }
+        for (int i = 0; i < t.length(); i += 400) {
+            String part = t.substring(i, Math.min(t.length(), i + 400));
+            AdbShell.get(this).run("input text '" + part.replace("'", "'\\''").replace(" ", "%s") + "'");
         }
-        AdbShell.get(this).run("input text '" + b + "'");
+    }
+
+    private static final Handler clipHandler = new Handler(Looper.getMainLooper());
+    private static Runnable clipClear;
+    /** Põe o texto na área de transferência da TV só para colar; limpa em seguida (pode ser uma senha). */
+    static void clip(Context c, String text) {
+        final android.content.ClipboardManager cm = (android.content.ClipboardManager) c.getSystemService(CLIPBOARD_SERVICE);
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("", text));
+        if (clipClear != null) clipHandler.removeCallbacks(clipClear);
+        clipClear = new Runnable() { public void run() {
+            try { cm.setPrimaryClip(android.content.ClipData.newPlainText("", "")); } catch (Throwable ignored) {}
+        }};
+        clipHandler.postDelayed(clipClear, 10000);
     }
 
     private void key(RemoteAccessibility acc, String k) {

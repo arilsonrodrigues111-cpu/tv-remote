@@ -57,6 +57,9 @@ final class Vpn {
         try {
             SharedPreferences p = sp(c);
             info.put("vpnHash", p.getString("vpn_hash", "")).put("vpnUp", up).put("vpnErr", err);
+            // apps escolhidos: se o servidor perder os dados, ele recupera daqui
+            for (String line : p.getString("vpn_conf", "").split("\n"))
+                if (line.startsWith("IncludedApplications")) info.put("vpnKeep", line.substring(line.indexOf('=') + 1).trim());
             if (up) {
                 long hs = 0, rx = 0, tx = 0;
                 try {
