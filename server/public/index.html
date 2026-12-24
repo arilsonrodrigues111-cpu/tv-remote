@@ -1247,6 +1247,8 @@ function onGoogShell(m) {
   const out = m.out || '', now = id === current;
   if (m.cmd === GOOG_STATUS) {
     const r = parseGoog(out);
+    if (!r && (g.tries = (g.tries || 0) + 1) < 4) { googSend(id, GOOG_STATUS); return; } // box travando: insiste antes de desistir
+    g.tries = 0;
     if (!r) { g.busy = false; g.on = null; if (now) { toast('A TV demorou para responder. Tente de novo em um minuto.', 'error'); renderGoog(curDev()); } return; }
     Object.assign(g, r);
     if (g.busy === 'plan') {
