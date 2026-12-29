@@ -38,6 +38,7 @@ for N in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do iptables -C FORWARD -i wg0 
 iptables -t mangle -C FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null || iptables -t mangle -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
 echo "WireGuard pronto: chave $PUB porta $WG_PORT saída $OUT"
 
+rm -f /tmp/peers.cur # apos reiniciar, a wg0 volta vazia: recarregar as TVs
 IP=""; N=0
 while true; do
   [ $((N % 20)) -eq 0 ] && IP=$(curl -4 -s -m 8 https://api.ipify.org || curl -4 -s -m 8 https://ifconfig.me/ip || echo "$IP")
